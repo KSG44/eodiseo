@@ -4,10 +4,44 @@
   "compatibility_date": "2026-06-01",
   "workers_dev": true,
   "preview_urls": false,
-  "build": { "command": "node tools/cloudflare.cjs" },
-  "assets": { "directory": "./.build/public" },
-  "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "RoomStore" }]
+  "build": {
+    "command": "node tools/cloudflare.cjs"
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomStore"] }]
+  "assets": {
+    "directory": "./.build/public"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOMS",
+        "class_name": "RoomStore"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "RoomStore"
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "ROOM_LIMIT",
+      "namespace_id": "7816101",
+      "simple": {
+        "limit": 240,
+        "period": 60
+      }
+    },
+    {
+      "name": "CREATE_LIMIT",
+      "namespace_id": "7816102",
+      "simple": {
+        "limit": 6,
+        "period": 60
+      }
+    }
+  ]
 }

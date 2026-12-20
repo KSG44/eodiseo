@@ -27,10 +27,15 @@ node tools/onefile.cjs /tmp/eodiseo.html
 Wrangler 4.173.1로 검증했습니다. 프로젝트 루트에서 아래 명령을 실행합니다. 빌드가 공개용 파일을 .build/public에 모으고 서버 전용 장소 목록은 그 밖에 생성합니다.
 
     wrangler dev --local
-    EODISEO_WORKER=http://localhost:8787 node tests/rooms-http.cjs
-    EODISEO_WORKER=http://localhost:8787 node tests/together.cjs chromium
+    node --test tests/*.test.cjs
+    node tests/rooms-http.cjs
+    node tests/together.cjs chromium
 
-테스트 주소 끝에 슬래시를 붙이지 마세요. 브라우저 검사에는 Playwright가 필요합니다. 다시 배포할 때는 해당 계정으로 로그인한 뒤 프로젝트 루트에서 wrangler deploy를 실행하세요.
+브라우저 검사에는 Playwright가 필요합니다. 위 모임 검사는 로컬 Node 서버를 사용합니다. 실제 Turnstile은 등록된 공개 도메인에서 직접 확인하세요. 로컬 Worker는 비밀키가 없으면 링크 모임 생성을 거부합니다.
+
+GitHub main에 푸시하면 Cloudflare Builds가 배포합니다. turnstile-public.json에는 브라우저에 공개하는 사이트 키만 둡니다. 연결된 Worker의 TURNSTILE_SECRET은 Cloudflare에서만 관리합니다.
+
+Worker는 같은 IP에서 1분에 모임 API 요청 240회, 그중 모임 생성 시도 6회까지 허용합니다. 제한은 Cloudflare 처리 지역별로 적용되며 Workers 호출 자체는 사용량에 포함됩니다. 링크 모임을 만들 때만 Turnstile을 확인합니다. 검증이 어려우면 모임 코드로 진행할 수 있습니다.
 
 ### 로컬 Node 서버에서 링크 모임 사용하기
 

@@ -1,3 +1,4 @@
+import {checkLimit, checkCreation} from './protection.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import Rooms from './room.js';
 import catalog from './.build/catalog.json';
@@ -15,6 +16,9 @@ export default {
         request.headers.get('content-type')?.split(';')[0]!=='application/json') {
       return fail(403,'요청 주소를 확인해 주세요.');
     }
+    const ip=request.headers.get('CF-Connecting-IP');
+    const limited=await checkLimit(env.ROOM_LIMIT,ip);
+    if(limited) return limited;
     let input;
     try {
       const bytes=new Uint8Array(8192);
@@ -30,6 +34,11 @@ export default {
     }
     if (!validId(input?.user)) return fail(400,'참여 정보를 확인해 주세요.');
     try {
+      if(input.op==='create'){
+        const denied=await checkCreation(env,ip,input.turnstile,url.hostname);
+        if(denied) return denied;
+      }
+      delete input.turnstile;
       return await env.ROOMS.getByName('rooms').handle(input);
     } catch {
       return fail(503,'잠시 후 다시 시도해 주세요.');
