@@ -18,7 +18,19 @@ const Rooms = (() => {
   function config(input,catalog) {
     check(input && dateValid(input.date),'날짜를 확인해 주세요.');
     check(input.region==null || catalog.regions.includes(input.region),'만날 지역을 확인해 주세요.');
-    return {title:text(input.title,32),date:input.date,region:input.region||null,holiday:input.holiday===true};
+    const settings={title:text(input.title,32),date:input.date,region:input.region||null,holiday:input.holiday===true};
+    if(input.dates!==undefined) {
+      check(Array.isArray(input.dates) && input.dates.length>=2 && input.dates.length<=3,'날짜 후보는 세 개까지 정할 수 있어요.');
+      settings.dates=input.dates.map(d=>{
+        check(dateValid(d?.date),'날짜 후보를 확인해 주세요.');
+        return {date:d.date,holiday:d.holiday===true};
+      });
+      check(new Set(settings.dates.map(d=>d.date)).size===settings.dates.length,'서로 다른 날짜를 골라 주세요.');
+      const first=settings.dates[0];
+      check(first.date===settings.date,'첫 번째 날짜를 확인해 주세요.');
+      settings.holiday=first.holiday;
+    }
+    return settings;
   }
   function placeId(id,catalog,kinds) {
     check(Number.isInteger(id) && id>=0 && id<catalog.kinds.length &&
@@ -30,16 +42,41 @@ const Rooms = (() => {
     check(Number.isInteger(n) && n>=0 && n<1440,'시각은 같은 날 안에서 선택해 주세요.');
     return n;
   }
-  function member(input,catalog) {
+  function availability(input) {
+    const ready=minute(input.ready,true), until=minute(input.until,true);
+    check(ready==null || until==null || ready<=until,'가능한 시각의 순서를 확인해 주세요.');
+    return {ready,until};
+  }
+  function onDate(person,date) {
+    return person.windows ? person.windows.find(w=>w.date===date) : person;
+  }
+  function member(input,catalog,dates) {
     check(!!input);
-    const person={name:text(input.name,12),place:placeId(input.place,catalog),
-      ready:minute(input.ready,true),until:minute(input.until,true)};
-    check(person.ready==null || person.until==null || person.ready<=person.until,'가능한 시각의 순서를 확인해 주세요.');
+    const person={name:text(input.name,12),place:placeId(input.place,catalog)};
+    if(dates) {
+      check(Array.isArray(input.windows) && input.windows.length<=dates.length,'날짜별 참여 가능 여부를 확인해 주세요.');
+      person.windows=[];
+      for(const {date} of dates) {
+        const entry=input.windows.find(w=>w?.date===date);
+        if(entry) person.windows.push({date,...availability(entry)});
+      }
+      check(person.windows.length===input.windows.length,'후보 날짜마다 한 번씩만 입력해 주세요.');
+    } else {
+      check(input.windows===undefined);
+      Object.assign(person,availability(input));
+    }
     if (input.mode) {
       check(modes.includes(input.mode));
       person.mode=input.mode;
       person.arrival=placeId(input.arrival,catalog,[input.mode==='항공'?'site':input.mode==='버스'?'terminal':'station']);
       if (input.mode==='항공') check(catalog.airports.includes(person.arrival));
+    }
+    if(input.returnTrip!=null) {
+      const {station,departure,buffer}=input.returnTrip;
+      placeId(station,catalog,['station','terminal','site']);
+      if(catalog.kinds[station]==='site') check(catalog.airports?.includes(station),'귀가편 출발지를 다시 골라 주세요.');
+      check(Number.isInteger(buffer) && buffer>=0 && buffer<=180,'탑승 여유 시간은 0~180분으로 입력해 주세요.');
+      person.returnTrip={station,departure:minute(departure),buffer};
     }
     return person;
   }
@@ -70,9 +107,17 @@ const Rooms = (() => {
     check(new Set([...stops,final.place]).size===stops.length+1);
     return {...final,stops};
   }
-  function create(settings,owner,host,catalog) {
-    return {settings:config(settings,catalog),host,phase:'collect',revision:1,round:0,
-      people:new Map([[host,member(owner,catalog)]]),votes:new Map(),choices:[],final:null};
+  function create(settings,owner,host,catalog,now=Date.now()) {
+    if(settings?.kind==='today') {
+      const {title,date}=config({title:settings.title,date:settings.date},catalog);
+      const final=finalPlan(settings.final,catalog);
+      check(koreaDay(date,final.at,now).today,'한국 시간으로 약속 당일에만 모임을 열 수 있어요.');
+      return {settings:{kind:'today',title,date},host,phase:'done',revision:1,round:0,final,
+        people:new Map([[host,{name:text(owner?.name,12)}]]),votes:new Map(),choices:[]};
+    }
+    const options=config(settings,catalog);
+    return {settings:options,host,phase:'collect',revision:1,round:0,
+      people:new Map([[host,member(owner,catalog,options.dates)]]),votes:new Map(),choices:[],final:null};
   }
 
   function koreaDay(date,at,now=Date.now()) {
@@ -96,13 +141,38 @@ const Rooms = (() => {
       room.revision++;
       return;
     }
+    if(room.settings.kind==='today' && (cmd.op==='join' || cmd.op==='leave')) {
+      const mine=room.people.get(user);
+      if(cmd.op==='leave') {
+        check(user!==room.host && mine);
+        room.people.delete(user);
+      } else {
+        check(koreaDay(room.settings.date,room.final.at,now).today,'약속 당일에만 참여할 수 있어요.');
+        const name=text(cmd.member?.name,12);
+        if(mine?.name===name) return;
+        check(!mine,'이미 참여 중이에요.');
+        check(room.people.size<8,'이미 8명이 모였어요.');
+        for(const p of room.people.values()) check(p.name!==name,'다른 닉네임으로 참여해 주세요.');
+        room.people.set(user,{name});
+      }
+      room.revision++;
+      return;
+    }
     check(room.phase!=='done','이미 확정한 모임이에요.');
     const host=room.host===user;
     const requireHost=()=>{
       check(host,'방장만 할 수 있어요.');
       check(cmd.revision===room.revision,'모임이 변경됐어요. 새로고침 후 다시 시도해 주세요.');
     };
+    const {dates}=room.settings;
+    const checkTime=(date,at)=>{
+      for(const p of room.people.values()) {
+        const w=onDate(p,date);
+        check(w && (w.ready==null || at>=w.ready) && (w.until==null || at<=w.until),'참여자가 가능한 날짜와 시간을 확인해 주세요.');
+      }
+    };
     const reset=()=>{
+      if(dates) Object.assign(room.settings,dates[0]);
       room.phase='collect';
       room.choices=[];
       room.round++;
@@ -113,7 +183,7 @@ const Rooms = (() => {
         const mine=room.people.get(user);
         check(room.phase==='collect' || mine,'투표가 시작됐어요. 방장에게 재모집을 요청하세요.');
         check(mine || room.people.size<8,'이미 8명이 모였어요.');
-        const next=member(cmd.member,catalog);
+        const next=member(cmd.member,catalog,dates);
         if (JSON.stringify(next)===JSON.stringify(mine)) return;
         for (const [id,p] of room.people) check(id===user || p.name!==next.name,'다른 닉네임으로 참여해 주세요.');
         room.people.set(user,next);
@@ -133,7 +203,16 @@ const Rooms = (() => {
         requireHost();
         check(room.people.size>=2 && room.phase==='collect','참여자를 두 명 이상 모아주세요.');
         const choices=candidates(cmd.choices,catalog,room.settings.region);
+        const day=dates?.find(d=>d.date===cmd.date);
+        if(dates) {
+          check(day,'후보 날짜 중 하나를 골라 주세요.');
+          for(const c of choices) {
+            check(c.at!=null,'모두 만날 수 있는 시각을 먼저 확인해 주세요.');
+            checkTime(day.date,c.at);
+          }
+        }
         reset();
+        if(day) Object.assign(room.settings,day);
         room.choices=choices;
         room.phase='vote';
         break;
@@ -150,9 +229,8 @@ const Rooms = (() => {
         check(room.phase==='vote','먼저 투표를 시작하세요.');
         const final=finalPlan(cmd.final,catalog,room.settings.region);
         check(room.choices.some(c=>c.place===final.place),'투표 후보 중에서 골라주세요.');
-        for (const p of room.people.values()) {
-          check((p.ready==null || final.at>=p.ready) && (p.until==null || final.at<=p.until),'참여자가 가능한 시간을 확인해 주세요.');
-        }
+        check(cmd.date==null || room.settings.date===cmd.date,'투표 날짜를 확인해 주세요.');
+        checkTime(room.settings.date,final.at);
         room.final=final;
         room.phase='done';
         break;
@@ -174,6 +252,6 @@ const Rooms = (() => {
       choices:room.choices,counts:room.choices.map(c=>[...room.votes.values()].filter(id=>id===c.place).length),
       mine:room.votes.get(user)??null,final:room.final};
   }
-  return {create,view,act,check,config,member,candidates,finalPlan,dateValid,modes,koreaDay};
+  return {create,view,act,check,config,member,onDate,candidates,finalPlan,dateValid,modes,koreaDay};
 })();
 if (typeof module!=='undefined') module.exports=Rooms;

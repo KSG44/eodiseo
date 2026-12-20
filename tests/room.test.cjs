@@ -66,3 +66,23 @@ test('잘못된 장소, 시각, 날짜와 정원 초과는 거절한다',()=>{
  assert.throws(()=>send(r,'z','join',{member:guest}));
  assert.equal(Rooms.view(r,'owner').members.length,8);
 });
+
+test('귀가편은 방장과 본인만 확인하고 기기에서 조정한 시간은 모임에 저장하지 않는다',()=>{
+  const r=make();
+  const trip={station:4,departure:1230,buffer:20};
+  send(r,'b','join',{member:{...guest,returnTrip:{...trip,manualMinutes:35,manualFrom:1,endAt:1234}}});
+  send(r,'c','join',{member:{name:'찬',place:0}});
+  assert.deepEqual(Rooms.view(r,'owner').members[1].returnTrip,trip);
+  assert.deepEqual(Rooms.view(r,'b').me.returnTrip,trip);
+  for(const user of ['c','visitor']) assert.ok(!JSON.stringify(Rooms.view(r,user)).includes('returnTrip'));
+  const revision=r.revision;
+  send(r,'b','join',{member:{...guest,returnTrip:trip}});
+  assert.equal(r.revision,revision);
+  for(const patch of [{station:3},{station:-1},{departure:1440},{departure:-1},{departure:680.5},
+    {buffer:-1},{buffer:181},{buffer:0.5},{buffer:'10'}]) {
+    assert.throws(()=>send(r,'b','join',{member:{...guest,returnTrip:{...trip,...patch}}}));
+  }
+  assert.deepEqual(Rooms.view(r,'b').me.returnTrip,trip);
+  send(r,'b','join',{member:guest});
+  assert.equal(Rooms.view(r,'b').me.returnTrip,undefined);
+});

@@ -85,7 +85,7 @@ function createServer({now=Date.now,publicOrigin}={}){
         if(input.op==='create'){
           clear();
           if (rooms.size>=200) return send(429,{error:'지금은 새 모임을 만들 수 없어요.'});
-          const room=Rooms.create(input.settings,input.member,access.user,catalog);
+          const room=Rooms.create(input.settings,input.member,access.user,catalog,now());
           id=randomBytes(16).toString('hex');
           rooms.set(id,{room, expires:now()+86400000});
         }

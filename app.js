@@ -93,7 +93,7 @@ function positionSort() {
   $('#purpose').value = purpose;
 }
 
-function refresh(refit = true) {
+function refresh(refit = true, keepPlace = null) {
   selected = 0;
   const origins = rows.map(Travel.origin);
   const ready = origins.every(Boolean);
@@ -121,7 +121,11 @@ function refresh(refit = true) {
   if (purpose && ranked.length) {
     ranked = rankForPurpose(ranked, purpose, order, new Set(rows.filter(r=>r.arrival).map(Travel.origin)));
   }
-  if (!results.hidden) TimeUI.attach(ranked);
+  if (!results.hidden) {
+    TimeUI.attach(ranked);
+    ranked=Homebound.rank(ranked,rows,TimeUI.date,Planner.lastStop);
+    if (keepPlace) selected=Math.max(0,ranked.findIndex(item=>item.place===keepPlace));
+  }
   comparing = !results.hidden && ranked.length > 1 && !!(ranked[0].hubsOnly || ranked[0].anchor);
   $('#pick').disabled = rows.length === colors.length && origins.every(Boolean);
   const empty = rows.length === 2 && !rows.some(row => row.text);
@@ -220,6 +224,7 @@ function renderFields() {
       delete row.manual;
       delete row.ready;
       delete row.until;
+      delete row.returnTrip;
       field.querySelector('.transport')?.remove();
       clear.hidden = !row.text && rows.length === 2;
       input.removeAttribute('aria-invalid');
@@ -478,6 +483,9 @@ function drawResults() {
   const travel = order === 'travel';
   const timed = Transit.sorts.includes(order);
   $('#resultTools').hidden = !ranked.length;
+  const returns=ranked[0]?.returns;
+  $('#returnOptions').hidden=!ranked.length || (Together.reviewing() && !returns);
+  $('#returnOptions').classList.toggle('set',!!returns);
   $('#rememberCrew').hidden = Together.reviewing() || !rows.some(r=>Number.isInteger(r.place?.id));
   const journey = plan ? '첫 일정까지의 ' : '합류까지의 ';
   $('#explanation').textContent = {
@@ -513,6 +521,7 @@ function drawResults() {
   if (timed && rows.some(r=>r.ready!=null || r.until!=null)) {
     $('#explanation').textContent += ' 가능한 시간에 맞는 후보를 우선해요.';
   }
+  if(returns?.endAt!=null) $('#explanation').textContent+=' '+TimeUI.clock(returns.endAt)+'에 마칠 수 있는 후보를 우선해요.';
   $('#ranked').replaceChildren();
   if (!ranked.length) {
     const empty = element('div', 'empty');
@@ -541,6 +550,7 @@ function drawResults() {
     info.append(element('span', 'address', extra));
     if (!current) {
       info.append(element('span','rank-metrics', Purpose.metrics(item).label));
+      if(item.returns) info.append(element('span',item.returns.short?'rank-metrics return-warning':'rank-metrics',Homebound.compact(item.returns)));
       if (item.purposeNote) info.append(element('span','purpose-note',item.purposeNote));
     }
     summary.append(element('span', 'rank', index + 1), info);
@@ -558,6 +568,7 @@ function drawResults() {
       if (item.purposeNote) facts.append(element('p','purpose-note',item.purposeNote));
       if (item.conflict) facts.append(element('p','conflict','이 후보는 출발·도착 시각 조율이 필요해요.'));
       detail.append(facts);
+      if(item.returns) detail.append(Homebound.result(item,ranked));
       const why = region && recommendationNote(item);
       if (why) {
         const reason = element('p', 'reason');
@@ -753,6 +764,7 @@ function bindControls() {
   $('#region').onclick = $('#scopeLabel').onclick = chooseRegion;
   $('#itinerary').onclick = choosePlan;
   $('#exampleTrip').onclick = tripExample;
+  $('#returnOptions').onclick=Homebound.editResult;
   $('#reset').onclick = () => {
     locating = null;
     purpose = '';

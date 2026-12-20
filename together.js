@@ -9,9 +9,9 @@ const Together = (() => {
   const check=Rooms.check;
   const catalog={};
   let session, screen, busy=false, snapshot, draftRevision;
-  const firstRefresh=3000;
+  const firstRefresh=3000, quietAfter=180000;
   const maxDelay={collect:30000,vote:15000,done:60000};
-  let dayTimer, refreshTimer, pendingView, refreshError, lastSync=0, retryAt=0;
+  let dayTimer, refreshTimer, pendingView, refreshError, retryAt=0;
   const seats=new Map();
 
   function userFor(id,type,created) {
@@ -33,7 +33,6 @@ const Together = (() => {
     });
     const data=await response.json();
     if (!response.ok) throw Object.assign(Error(data.error || '모임을 열지 못했어요.'),{status:response.status,id:input.id});
-    lastSync=Date.now();
     return data;
   }
   function report(error) {
@@ -156,7 +155,7 @@ const Together = (() => {
     if(!session.packet) return session.state.phase==='vote'?guestVote():profile();
     display('reply','방장에게 응답 보내기');
     const join=session.packet.op==='join';
-    body.append(hint(join ? '출발지와 시간이 담겨 있어요. 방장에게만 개인 메시지로 보내고, 이 탭에서 투표 코드를 열어 주세요.' :
+    body.append(hint(join ? '출발지와 가능 시간, 입력한 교통편이 담겨 있어요. 방장에게만 개인 메시지로 보내고, 이 탭에서 투표 코드를 열어 주세요.' :
       '방장에게 이 코드를 보내면 한 표가 반영돼요.'),
       outgoing(pack(session.packet),'응답 코드 복사'),
       pair(button(join?'내 정보 수정':'다시 투표',join?profile:guestVote,'outline'),button('다음 코드 열기',openCode)),
@@ -164,7 +163,7 @@ const Together = (() => {
   }
   function guestVote() {
     display('vote',session.state.title);
-    body.append(hint('한 곳을 고르고 응답 코드를 방장에게 보내 주세요.'));
+    body.append(hint(session.state.date+' · 한 곳을 고르고 응답 코드를 방장에게 보내 주세요.'));
     for (const choice of session.state.choices) {
       body.append(button(choiceName(choice),()=>reply({op:'vote',place:choice.place}),'outline wide'));
     }
@@ -186,8 +185,10 @@ const Together = (() => {
     const menu=element('div','inline-options');
     let place=initial;
     function select(p) {
+      const changed=place!==p;
       place=p;
       control.value=p.name;
+      if(changed) control.dispatchEvent(new Event('change'));
       menu.replaceChildren();
       control.blur();
     }
@@ -255,9 +256,9 @@ const Together = (() => {
     }
     async function render(){
       remove();
-      box.hidden=useCode.checked;
-      submit.disabled=!useCode.checked;
-      if(useCode.checked) return;
+      box.hidden=!!useCode?.checked;
+      submit.disabled=!useCode?.checked;
+      if(useCode?.checked) return;
       const current=attempt;
       message.textContent='보안 확인 중…';
       retry.hidden=true;
@@ -265,7 +266,7 @@ const Together = (() => {
         if(current!==attempt) return;
         token=null;
         submit.disabled=true;
-        message.textContent='보안 확인을 완료하지 못했어요. 다시 시도하거나 모임 코드를 이용하세요.';
+        message.textContent='보안 확인을 완료하지 못했어요. '+(useCode?'다시 시도하거나 모임 코드를 이용하세요.':'다시 시도해 주세요.');
         retry.hidden=false;
       };
       try {
@@ -286,9 +287,77 @@ const Together = (() => {
         });
       } catch {failed();}
     }
-    useCode.onchange=render;
+    if(useCode) useCode.onchange=render;
     render();
     return {remove,render,get token(){return token;}};
+  }
+
+  async function createLive(settings,member,user,remember) {
+    const turnstile=challenge?.token;
+    check(!document.documentElement.dataset.turnstileSitekey || turnstile,'보안 확인을 완료해 주세요.');
+    let created;
+    try {created=await request({user,op:'create',settings,member,turnstile,remember});}
+    catch(error) {
+      challenge?.render();
+      throw error;
+    }
+    userFor(created.id,'live',user);
+    session={type:'live',user,...created,syncedAt:Date.now()};
+    location.hash='meet='+created.id;
+  }
+
+  function today(event) {
+    const creating=!!event;
+    if(!live || (creating && (session || event.when.value!==TimeUI.today()))) {
+      notify('약속 당일에 온라인에서 새 모임을 열 수 있어요.');
+      return;
+    }
+    const m=event || Planner.confirmed(session.state);
+    display('today',creating?'오늘 모임 열기':'오늘 모임 참여');
+    const summary=element('div','confirmed');
+    summary.append(element('strong','',m.title),hint(m.when.value+' · '+TimeUI.clock(m.at)+' · '+m.place.name));
+    if(m.stops.length) summary.append(hint(m.stops.map(p=>p.name).join(' → ')));
+    const form=element('form','group-form');
+    const nick=input('todayName','text','',12);
+    nick.required=true;
+    nick.placeholder='닉네임';
+    form.append(hint(creating?'이 약속으로 24시간 동안 유효한 새 링크를 만들어요. 이전 모임의 참여자 정보는 옮기지 않아요.':
+      '닉네임만 입력하면 투표 없이 참여해요. 이동 상태는 참여자끼리만 보여요.'),field('닉네임',nick));
+    const remember=rememberOption(form);
+    const submit=element('button','primary wide',creating?'초대 링크 만들기':'참여하기');
+    form.append(submit);
+    form.onsubmit=e=>{
+      e.preventDefault();
+      run(async()=>{
+        check(navigator.onLine,'인터넷에 연결한 후 다시 시도하세요.');
+        const member={name:nick.value.trim()};
+        check(member.name,'닉네임을 입력해 주세요.');
+        if(!creating) return act({op:'join',member,remember:remember.checked});
+        const final={place:m.place.id,at:m.at,stops:m.stops.map(p=>p.id)};
+        await createLive({kind:'today',title:m.title,date:m.when.value,final},member,nonce(),remember.checked);
+        badgeState();
+        lobby();
+      });
+    };
+    body.append(summary,form);
+    const sitekey=document.documentElement.dataset.turnstileSitekey;
+    if(creating && sitekey) challenge=protectCreation(sitekey,null,submit);
+  }
+
+  function rememberOption(form,useCode) {
+    const remember=input('rememberSeat','checkbox');
+    if(live && (loopback || location.protocol==='https:') &&
+        (!session || session.type==='live' && !session.state.me)) {
+      const label=element('label','check-label remember-seat');
+      label.append(remember,element('span','','이 브라우저에서 다시 참여하기'));
+      const note=hint('같은 링크를 열면 모임이 끝날 때까지 권한이 유지돼요. 개인 기기에서만 선택하세요.');
+      const choice=element('div','resume-option');
+      choice.hidden=!!useCode?.checked;
+      choice.append(label,note);
+      useCode?.addEventListener('change',()=>{choice.hidden=useCode.checked;});
+      form.append(choice);
+    }
+    return remember;
   }
 
   function profile({preset}={}) {
@@ -299,7 +368,7 @@ const Together = (() => {
     if(creating) {
       body.append(pair(element('span','section-label','모임 만들기'),button('코드로 참여',openCode,'text-action')));
     } else {
-      body.append(hint(state.date+' · '+(state.region||'지역 제한 없음')+' · '+(mine?'내 정보 수정':'모임 참여')));
+      body.append(hint((state.dates?'날짜 후보 '+state.dates.length+'개':state.date)+' · '+(state.region||'지역 제한 없음')+' · '+(mine?'내 정보 수정':'모임 참여')));
     }
     const form=element('form','group-form');
     const title=input('groupName','text',preset?.name||'우리 모임');
@@ -325,14 +394,12 @@ const Together = (() => {
     mode.value=mine?.mode||'';
     const origin=searchBox('내 출발지',()=>places,places[mine?.place],()=>[...new Set([...Library.favorites(),...rows.map(r=>r.place).filter(p=>p?.id!=null)])]);
     const arrivalWrap=element('div');
-    const ready=input('memberReady','time',mine?.ready!=null?TimeUI.clock(mine.ready):'');
-    const until=input('memberUntil','time',mine?.until!=null?TimeUI.clock(mine.until):'');
+    const availability=DateOptions.editor({date,holiday,mode,state,mine});
+    if(creating) form.append(availability.options);
     let arrival;
-    const readyField=field('출발 가능 시각',ready);
     const configure=initial=>{
       arrivalWrap.replaceChildren();
       arrivalWrap.hidden=!mode.value;
-      readyField.firstChild.textContent=mode.value?'표에 적힌 도착 시각':'출발 가능 시각';
       if(!mode.value) return;
       const list=()=>mode.value==='항공'?groups.airport:mode.value==='버스'?groups.terminal:groups.station;
       arrival=searchBox('내리는 곳',list,initial,()=>{
@@ -342,9 +409,11 @@ const Together = (() => {
       arrivalWrap.append(arrival.wrap);
     };
     configure(places[mine?.arrival]);
-    mode.onchange=()=>{configure();ready.value='';};
+    mode.onchange=()=>configure();
     form.append(pair(field('내 이름',nick),field('교통편',mode)),origin.wrap,arrivalWrap,
-      pair(readyField,field('늦어도 만날 시각',until)),hint('시간은 선택 사항이에요. 출발지와 교통편, 시간은 방장에게 전달되고 참여자끼리는 닉네임만 보여요.'));
+      availability.times,hint('시간은 선택 사항이에요. 출발지와 가능 시간, 귀가편을 포함한 교통편은 본인과 방장만 볼 수 있어요.'));
+    const home=Homebound.editor('memberReturn',mine?.returnTrip,{area:()=>state?state.region:area.value});
+    form.append(home.wrap);
     const useCode=input('useCode','checkbox');
     useCode.checked=!live || creating && !navigator.onLine;
     if(creating) {
@@ -356,18 +425,7 @@ const Together = (() => {
       form.append(hint(live ? (loopback?'이 주소는 같은 컴퓨터에서만 열려요. 다른 기기와는 모임 코드를 이용하세요.':'링크는 같은 서버에 접속할 수 있는 친구에게만 보내세요. 모임은 최대 24시간 동안 유지돼요.') :
         '파일 모드에서는 초대와 투표 코드를 주고받아요. 모임이 끝날 때까지 이 탭을 열어 두세요.'));
     } else if(state.phase==='vote') form.append(hint('정보를 변경하면 이번 투표를 종료하고 다시 모집해요.'));
-    const remember=input('rememberSeat','checkbox');
-    if(live && (loopback || location.protocol==='https:') &&
-        (creating || session.type==='live' && !mine)) {
-      const label=element('label','check-label remember-seat');
-      label.append(remember,element('span','','이 브라우저에서 다시 참여하기'));
-      const note=hint('같은 링크를 열면 모임이 끝날 때까지 권한이 유지돼요. 개인 기기에서만 선택하세요.');
-      const choice=element('div','resume-option');
-      choice.hidden=useCode.checked;
-      choice.append(label,note);
-      useCode.addEventListener('change',()=>{choice.hidden=useCode.checked;});
-      form.append(choice);
-    }
+    const remember=rememberOption(form,useCode);
     const submit=element('button','primary wide',creating?'모임 만들기':mine?'내 정보 저장':'참여하기');
     submit.id='submitMember';
     form.append(submit);
@@ -376,28 +434,16 @@ const Together = (() => {
       run(async()=>{
         check(origin.place(),'검색 결과에서 내 출발지를 골라주세요.');
         if(mode.value) check(arrival.place(),'예매한 표에 나온 도착지를 골라주세요.');
-        const minutes=control=>control.value ? Math.floor(control.valueAsNumber/60000) : null;
-        const member=Rooms.member({name:nick.value,place:origin.place().id,mode:mode.value,
-          arrival:arrival?.place()?.id,ready:minutes(ready),until:minutes(until)},catalog);
+        const settings=state || Rooms.config({title:title.value,date:date.value,region:area.value||null,
+          holiday:holiday.checked,dates:availability.dates()},catalog);
+        const member=Rooms.member({name:nick.value,place:origin.place().id,mode:mode.value,returnTrip:home.read(),
+          arrival:arrival?.place()?.id,...availability.read()},catalog,settings.dates);
         if(creating){
-          const settings=Rooms.config({title:title.value,date:date.value,region:area.value||null,holiday:holiday.checked},catalog);
           const user=nonce();
           if(useCode.checked){
             const room=Rooms.create(settings,member,user,catalog);
             session={type:'local',id:nonce(),user,room,state:Rooms.view(room,user)};
-          } else {
-            const turnstile=challenge?.token;
-            check(!sitekey || turnstile,'보안 확인을 완료해 주세요.');
-            let created;
-            try {created=await request({user,op:'create',settings,member,turnstile,remember:remember.checked});}
-            catch(error) {
-              challenge?.render();
-              throw error;
-            }
-            userFor(created.id,'live',user);
-            session={type:'live',user,...created};
-            location.hash='meet='+created.id;
-          }
+          } else await createLive(settings,member,user,remember.checked);
           badgeState();
           lobby();
         } else if(session.type==='guest') reply({op:'join',member});
@@ -414,18 +460,21 @@ const Together = (() => {
   function setState(data) {
     if(session.type==='live') session.remembered=data.remembered;
     if(session.state.revision!==data.state.revision) session.delay=firstRefresh;
+    if(session.state.me?.name!==data.state.me?.name) delete session.ownTrip;
     session.state=data.state;
     if(snapshot && (data.state.phase!=='collect'||data.state.revision!==draftRevision)) restoreEditor();
   }
 
-  async function act(cmd) {
+  async function act(cmd,ownTrip) {
     if(session.type==='live'){
       const data=await request({id:session.id,user:session.user,...cmd});
+      session.syncedAt=Date.now();
       setState(data);
     } else {
       Rooms.act(session.room,session.user,cmd,catalog);
       setState({state:Rooms.view(session.room,session.user)});
     }
+    if(cmd.op==='confirm') session.ownTrip=ownTrip;
     lobby();
   }
 
@@ -449,6 +498,7 @@ const Together = (() => {
     } else {
       const packet={kind:'invite',id:session.id,phase:s.phase,title:s.title,date:s.date,
         region:s.region,holiday:s.holiday,round:s.round,choices:s.choices};
+      if(s.phase==='collect' && s.dates) packet.dates=s.dates;
       body.append(outgoing(pack(packet),s.phase==='vote'?'투표 코드 복사':'초대 코드 복사'),
         hint('친구도 어디서볼까를 열고 친구 초대에서 코드로 참여를 선택하면 돼요. 응답은 하나씩 반영해 주세요.'),
         incoming('응답 반영',accept));
@@ -500,10 +550,8 @@ const Together = (() => {
         controls.append(action);
       }
       section.append(controls,delay,hint('내가 누른 상태만 참여자에게 보여요. 위치는 공유되지 않아요.'));
-    } else if(shared && Rooms.koreaDay(s.date,s.final.at).remaining>0) {
-      const start=Date.parse(s.date+'T00:00:00+09:00');
-      section.append(hint(start>=session.expires?'모임이 약속일 전에 만료돼요. 약속 카드를 미리 저장하세요.':
-        '약속 당일에 이곳에서 출발과 도착을 알릴 수 있어요.'));
+    } else if(shared && s.date>TimeUI.today() && session.expires>Date.parse(s.date+'T00:00:00+09:00')) {
+      section.append(hint('약속 당일에 이곳에서 출발과 도착을 알릴 수 있어요.'));
     }
     function tick(){
       if(!section.isConnected || !dialog.open || screen!=='lobby') return;
@@ -522,11 +570,15 @@ const Together = (() => {
 
   function lobby() {
     const s=session.state;
+    const dayRoom=s.kind==='today';
+    if(dayRoom && !s.me && s.date===TimeUI.today() && s.members.length<8) return today();
     display('lobby',s.title);
     const count=s.members.length;
-    const stage={collect:'참여자 모집 중',vote:'장소 투표 중',done:'약속 확정'}[s.phase];
+    const stage=dayRoom?'오늘 모임':{collect:'참여자 모집 중',vote:'장소 투표 중',done:'약속 확정'}[s.phase];
     const head=element('div','room-head');
-    head.append(element('span','stage',stage),element('span','',s.date+' · '+(s.region || '어디든')+' · '+count+'명'));
+    const area=dayRoom ? places[s.final.place].area : s.region || '어디든';
+    const when=s.phase==='collect' && s.dates ? '날짜 후보 '+s.dates.length+'개' : s.date;
+    head.append(element('span','stage',stage),element('span','',when+' · '+area+' · '+count+'명'));
     body.append(head);
     let sharing=false;
     if(s.phase==='done'){
@@ -538,8 +590,28 @@ const Together = (() => {
         dialog.close();
         Planner.final(s);
       },'primary wide'));
+      if(dayRoom && !s.me) body.append(hint(s.date===TimeUI.today()?'이미 8명이 모였어요.':'참여할 수 있는 날짜가 지났어요.'));
+      if(session.type==='live' && session.expires<=Date.parse(s.date+'T00:00:00+09:00')+s.final.at*60000) {
+        const expires=new Date(session.expires+9*3600000).toISOString();
+        body.append(element('p','archive-expiry','이 링크는 '+expires.slice(0,10)+' '+expires.slice(11,16)+'(한국 시간)에 만료돼요. 미리 저장해 두면 약속 당일 새 모임을 열 수 있어요.'));
+      }
+      if(!dayRoom) body.append(Library.cardTools(Planner.confirmed(s),true));
       sharing=arrivalPanel(s);
       body.append(Rendezvous.render(p));
+      if(s.me?.returnTrip) {
+        const end=places[s.final.stops.at(-1)??s.final.place];
+        const when={value:s.date,holiday:s.holiday};
+        const who={nick:s.me.name,place:places[s.me.place],returnTrip:session.ownTrip||s.me.returnTrip};
+        const card=Homebound.report(Homebound.summary([who],when,end),s.final.at);
+        card.append(button('내 귀가 시간 조정',()=>Homebound.open([who],end,when,()=>{
+          if(session?.state.me?.name!==who.nick) return;
+          session.ownTrip=who.returnTrip;
+          const top=dialog.scrollTop;
+          lobby();
+          dialog.scrollTop=top;
+        },true),'text-action'),hint('조정한 시간은 이 탭에서만 유지되며 페이지를 다시 불러오면 초기화돼요.'));
+        body.append(card);
+      }
     } else if(!s.me) {
       if(s.phase==='collect') body.append(button('내 출발지 입력',profile,'primary wide'));
       else body.append(hint('투표가 시작됐어요. 방장에게 참여자 모집을 요청하세요.'));
@@ -584,21 +656,27 @@ const Together = (() => {
         chip.dataset.step=state?.step||'';
         line.lastChild.append(chip);
       }
-      if(s.host || member.name===s.me?.name) {
+      if(!dayRoom && (s.host || member.name===s.me?.name)) {
         const mine=s.host ? member : s.me;
         line.append(element('small','',places[mine.place].name+(mine.mode?' · '+mine.mode+' → '+places[mine.arrival].name:'')+
           (mine.ready==null?'':' · '+TimeUI.clock(mine.ready))+(mine.until!=null?' ~ '+TimeUI.clock(mine.until):'')));
+        if(mine.windows && s.phase==='collect') {
+          line.append(element('small','',mine.windows.map(w=>w.date.slice(5)+' '+
+            (w.ready==null && w.until==null?'종일':(w.ready==null?'':TimeUI.clock(w.ready))+'~'+
+            (w.until==null?'':TimeUI.clock(w.until)))).join(' · ')||'참여 가능한 날짜 없음'));
+        }
       }
       list.append(line);
     });
     body.append(list);
     if (s.phase==='collect' && s.host) {
-      const choose=button(count>=2?'함께 갈 후보 고르기':'한 명 더 참여하면 시작할 수 있어요',review,'primary wide');
+      const label=s.dates?'날짜와 장소 비교하기':'함께 갈 후보 고르기';
+      const choose=button(count>=2?label:'한 명 더 참여하면 시작할 수 있어요',review,'primary wide');
       choose.disabled=count<2;
       choose.id='chooseGroup';
       body.append(choose);
     }
-    if(s.phase!=='done' && s.host) exchange();
+    if(s.host && (s.phase!=='done' || dayRoom && s.date===TimeUI.today())) exchange();
     const toolbar=element('div','group-toolbar');
     if(s.me && s.phase!=='done') toolbar.append(button('내 정보 수정',profile,'text-action'));
     if(session.type==='live') toolbar.append(button('새로고침',()=>poll(true),'text-action'));
@@ -615,15 +693,17 @@ const Together = (() => {
       }),'text-action'));
     } else {
       toolbar.append(button('모임 나가기',()=>confirmAction('이 모임에서 나갈까요?',async()=>{
-        if(s.me && s.phase!=='done') await request({op:'leave',id:session.id,user:session.user});
+        if(s.me && (s.phase!=='done' || dayRoom)) await request({op:'leave',id:session.id,user:session.user});
         else if(session.remembered) await request({op:'forget',id:session.id,user:session.user});
         forget();
       }),'text-action'));
     }
     body.append(toolbar);
     refreshError=null;
-    session.delay??=firstRefresh;
-    if(s.phase==='done' && !sharing) session.delay=maxDelay.done;
+    session.activeAt=Date.now();
+    session.idleLimit=sharing ? maxDelay.done : maxDelay[s.phase]*2;
+    session.delay=s.phase==='done' && !sharing ? maxDelay.done :
+      Math.min(session.delay??firstRefresh,maxDelay[s.phase]);
     scheduleRefresh();
   }
   function confirmAction(label,fn) {
@@ -646,27 +726,39 @@ const Together = (() => {
     dialog.close();
   }
 
-  function groupRows(state) {
-    return state.members.map((p,i)=>({...draft(places[p.place]),nick:p.name,ready:p.ready,until:p.until,
-      manual:session.adjustments?.round===state.round ? session.adjustments.list[i] : undefined,
-      arrival:p.mode ? {mode:p.mode,place:places[p.arrival]} : null}));
+  function groupRows(state,date=state.date) {
+    return state.members.flatMap((p,i)=>{
+      const slot=Rooms.onDate(p,date);
+      if(!slot) return [];
+      return [{...draft(places[p.place]),nick:p.name,ready:slot.ready,until:slot.until,
+        returnTrip:p.returnTrip && {...p.returnTrip},
+        ...(session.adjustments?.round===state.round ? session.adjustments.list[i] : {}),
+        arrival:p.mode ? {mode:p.mode,place:places[p.arrival]} : null}];
+    });
   }
-  function importGroup(s) {
+  function importGroup(s,day=s) {
     if(!snapshot) snapshot={rows,region,plan,category,order,purpose,date:{...TimeUI.date}};
     draftRevision=s.revision;
-    rows=groupRows(s);
+    rows=groupRows(s,day.date);
     region=s.region;
     plan=null;
-    Object.assign(TimeUI.date,{value:s.date,holiday:s.holiday});
+    Object.assign(TimeUI.date,{value:day.date,holiday:day.holiday});
     selectCategory('station');
-    order=region?'travel':'fair';
+    if(s.dates) purpose='';
+    order=s.dates?(day.missing?'balanced':'fair'):(region?'travel':'fair');
     renderFields();
     showResults();
     if(!ranked.length && order==='fair') {order='balanced';refresh();}
   }
   function review() {
-    dialog.close();
-    importGroup(session.state);
+    const s=session.state;
+    if(!s.dates) {dialog.close();importGroup(s);return;}
+    restoreEditor();
+    display('dates','날짜와 장소 비교');
+    body.append(DateOptions.compareDays(s,date=>groupRows(s,date),day=>{
+      dialog.close();
+      importGroup(s,day);
+    }),pair(button('모임으로',lobby,'text-action'),button('내 정보 수정',profile,'text-action')));
   }
   function restoreEditor() {
     if(!snapshot) return;
@@ -684,6 +776,9 @@ const Together = (() => {
     refresh();
   }
   function controls() {
+    const day=$('#reviewDate');
+    day.hidden=!snapshot || !session.state.dates;
+    if(!day.hidden) day.textContent=TimeUI.date.value+' · 날짜 다시 선택';
     $('#sendBallot').hidden=!snapshot;
     $('#openPlanner').hidden=!!snapshot;
     $('#scopeLabel').disabled=!!snapshot;
@@ -692,11 +787,13 @@ const Together = (() => {
   }
   function sendChoices() {
     display('publish','투표 시작하기');
-    body.append(hint('투표할 후보를 고르세요. 추천 시각은 바꿀 수 있어요. 개인별 출발지와 시간은 방장에게만 보여요.'));
+    const date=session.state.dates ? TimeUI.date.value : undefined;
+    if(date) body.append(hint(date+' · 전원이 가능한 후보만 투표할 수 있어요. 경로가 미지원인 경우 이동 시간 비교에서 직접 입력하세요.'));
+    else body.append(hint('투표할 후보를 고르세요. 추천 시각은 바꿀 수 있어요. 개인별 출발지와 시간은 방장에게만 보여요.'));
     const publish=button('',async()=>{
       const choices=options.filter(o=>o.box.checked).map(o=>o.choice);
-      const list=rows.map(row=>row.manual);
-      await act({op:'ballot',revision:draftRevision,choices});
+      const list=rows.map(({manual,returnTrip})=>({manual,returnTrip}));
+      await act({op:'ballot',revision:draftRevision,date,choices});
       session.adjustments={round:session.state.round,list};
     },'primary wide');
     const update=()=>{
@@ -706,12 +803,14 @@ const Together = (() => {
     };
     const options=ranked.map((item,i)=>{
       const answer=Schedule.suggest(rows,item.legs);
-      const choice={place:item.place.id,at:answer.fixed?answer.suggested:null,fewest:order==='changes'};
+      const choice={place:item.place.id,at:date || answer.fixed ? answer.suggested:null,fewest:order==='changes'};
       const wrap=element('label','check-label public-choice');
       const box=input('option'+i,'checkbox');
-      box.checked=answer.valid;
+      const needsTime=date ? answer.missing.length : answer.blocked.length;
+      box.disabled=!!date && (!answer.valid || !!needsTime);
+      box.checked=answer.valid && !box.disabled;
       box.onchange=update;
-      wrap.append(box,choiceName(choice)+(answer.valid?'':answer.blocked.length?' · 이동 시간 확인 필요':' · 시간 조율 필요'));
+      wrap.append(box,choiceName(choice)+(needsTime?' · 이동 시간 확인 필요':answer.valid?'':' · 시간 조율 필요'));
       body.append(wrap);
       return {box,choice};
     });
@@ -722,13 +821,22 @@ const Together = (() => {
   function finish(place) {
     const s=session.state;
     dialog.close();
-    Planner.group(s,places[place],groupRows(s),async final=>{
-      await act({op:'confirm',revision:s.revision,final});
-    });
+    Planner.group(s,places[place],groupRows(s),(final,ownTrip)=>
+      act({op:'confirm',revision:s.revision,final},ownTrip));
   }
 
   function visibleLobby() {
-    return session?.type==='live' && dialog.open && screen==='lobby' && !document.hidden;
+    return session?.type==='live' && dialog.open && screen==='lobby' && !document.hidden &&
+      !$('#keepDialog').open && !$('#returnEditor').open;
+  }
+  function wake() {
+    if(!visibleLobby()) return;
+    session.activeAt=Date.now();
+    const limit=maxDelay[session.state.phase];
+    if(session.delay>limit && !refreshError) {
+      session.delay=limit;
+      if(!pendingView) scheduleRefresh(Math.max(firstRefresh,limit-(session.activeAt-session.syncedAt)));
+    }
   }
   function scheduleRefresh(wait=session?.delay) {
     clearTimeout(refreshTimer);
@@ -753,6 +861,7 @@ const Together = (() => {
       const data=await request({id:current.id,user:current.user,op:'view'});
       if(session!==current || !visibleLobby() || (!force && busy) ||
           data.state.revision<current.state.revision) return;
+      current.syncedAt=Date.now();
       if(refreshError && status.textContent===refreshError) status.textContent='';
       refreshError=null;
       if(force || current.state.revision!==data.state.revision || current.remembered!==data.remembered) {
@@ -772,7 +881,8 @@ const Together = (() => {
         if(guide && body.querySelector('.rendezvous')) body.querySelector('.rendezvous').open=true;
         dialog.scrollTop=top;
       } else {
-        current.delay=Math.min(current.delay*2,maxDelay[current.state.phase]);
+        const idle=Date.now()-current.activeAt>=quietAfter;
+        current.delay=Math.min(current.delay*2,idle?current.idleLimit:maxDelay[current.state.phase]);
       }
     } catch(error) {
       if(error.status===429) retryAt=Date.now()+60000;
@@ -786,11 +896,12 @@ const Together = (() => {
       if(session===current) scheduleRefresh();
     }
   }
-  function resume() {
+  function resume({reopen=false}={}) {
     clearTimeout(refreshTimer);
     if(!visibleLobby() || navigator.onLine===false) return;
-    const elapsed=Date.now()-lastSync;
-    if(elapsed>=0 && elapsed<firstRefresh) scheduleRefresh(session.delay-elapsed);
+    session.activeAt=Date.now();
+    const elapsed=session.activeAt-session.syncedAt;
+    if(elapsed>=0 && elapsed<firstRefresh) scheduleRefresh((reopen?firstRefresh:session.delay)-elapsed);
     else void poll();
   }
   function open() {
@@ -800,7 +911,7 @@ const Together = (() => {
     if(!session) return profile();
     if(session.type==='guest') return replyView();
     lobby();
-    if(navigator.onLine!==false) void poll();
+    resume({reopen:true});
   }
   async function link() {
     const id=location.hash.match(/^#meet=([a-f0-9]{32})$/)?.[1];
@@ -813,7 +924,7 @@ const Together = (() => {
     display('loading','모임을 여는 중');
     body.append(button('다시 시도',link));
     const data=await request({id,user,op:'view'});
-    session={...data,user,type:'live'};
+    session={...data,user,type:'live',syncedAt:Date.now()};
     badgeState();
     if(!data.state.me && data.state.phase==='collect') profile();
     else lobby();
@@ -825,12 +936,15 @@ const Together = (() => {
     catalog.regions=regionNames;
     $('#groupButton').onclick=()=>run(open);
     $('#sendBallot').onclick=sendChoices;
+    $('#reviewDate').onclick=review;
     if(!live) return;
     window.addEventListener('hashchange',()=>run(link));
+    for(const event of ['pointerdown','keydown','wheel']) dialog.addEventListener(event,wake,{passive:true});
+    for(const modal of [$('#keepDialog'),$('#returnEditor')]) modal.addEventListener('close',resume);
     document.addEventListener('visibilitychange',resume);
     window.addEventListener('online',resume);
     window.addEventListener('offline',()=>clearTimeout(refreshTimer));
     if(location.hash) run(link);
   }
-  return {start,controls,active:()=>!!session,again:preset=>{if(!session) profile({preset});},reviewing:()=>!!snapshot,back:()=>{restoreEditor();lobby();},open:()=>run(open)};
+  return {start,today,controls,searchBox,active:()=>!!session,again:preset=>{if(!session) profile({preset});},reviewing:()=>!!snapshot,back:()=>{restoreEditor();lobby();},open:()=>run(open)};
 })();

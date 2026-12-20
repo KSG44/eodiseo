@@ -67,9 +67,33 @@ const Library=(()=>{
   function appointment(item) {
     const a=item.event;
     if(!a || !Rooms.dateValid(a.date) || !Number.isInteger(a.at) || a.at<0 || a.at>=1440 ||
-      !Number.isInteger(a.count) || a.count<2 || a.count>8 || !Array.isArray(a.stops) || a.stops.length>6) return;
+      !Number.isInteger(a.count) || a.count<1 || a.count>8 || !Array.isArray(a.stops) || a.stops.length>6) return;
     const place=resolve(a.place), stops=decode(a.stops);
-    if(place && stops.length===a.stops.length) return {place,stops,when:{value:a.date},at:a.at,count:a.count,title:item.name};
+    if(place && stops.length===a.stops.length) return {id:item.id,place,stops,when:{value:a.date},at:a.at,count:a.count,title:item.name};
+  }
+  function eventSummary(m) {
+    const lines=element('span','archive-summary');
+    lines.append(element('strong','',m.when.value+' · '+TimeUI.clock(m.at)+' · '+m.place.name),
+      element('span','',[Rendezvous.label(m.place),...m.stops.map(p=>p.name)].filter(Boolean).join(' → ')));
+    return lines;
+  }
+  function archiveTools(m) {
+    const options=element('div','archive-tools');
+    options.append(element('strong','',m.title),eventSummary(m));
+    if(document.documentElement.dataset.live==='true' && TimeUI.today()===m.when.value) {
+      const open=button('오늘 모임 열기',()=>{
+        if(Together.active()){
+          window.open('#today='+m.id,'_blank','noopener');
+          return;
+        }
+        $('#planner').close();
+        Together.today(m);
+      },'primary wide');
+      options.append(open);
+    } else if(TimeUI.today()<m.when.value && document.documentElement.dataset.live==='true') {
+      options.append(hint('약속 당일 이 카드에서 새 링크를 만들어 친구들과 도착 상태를 공유할 수 있어요.'));
+    }
+    return options;
   }
   function save(m) {
     const group=m?.final;
@@ -78,8 +102,8 @@ const Library=(()=>{
     if(group) {
       const me=m.own;
       pending={event:archive(m),region:m.region,group:true};
-      if(me) pending.mine={name:me.name,place:ref(places[me.place])};
-      caption='약속 카드와 내 닉네임·출발지만 이 브라우저에 저장해요. 다시 모일 때는 새 링크를 공유하세요.';
+      if(Number.isInteger(me?.place)) pending.mine={name:me.name,place:ref(places[me.place])};
+      caption=pending.mine?'약속 카드와 내 닉네임·출발지만 이 브라우저에 저장해요.':'약속 카드만 이 브라우저에 저장해요.';
     } else {
       if(Together.reviewing()) return;
       pending={region,category,purpose,plan:ref(plan),order,
@@ -90,6 +114,7 @@ const Library=(()=>{
     }
     $('#keepName').value=name;
     $('#keepHint').textContent=caption;
+    if(m) $('#keepHint').prepend(eventSummary(m));
     $('#keepStatus').textContent='';
     $('#keepDialog').showModal();
     $('#keepName').select();
@@ -103,8 +128,7 @@ const Library=(()=>{
     data.plans.unshift({...pending,id:Date.now(),name});
     if(!write(data)) return warn('브라우저 저장소를 사용할 수 없어요.');
     $('#keepDialog').close();
-    if($('#planner').open) $('#planStatus').textContent='보관함의 모임에 저장했어요.';
-    else notify('보관함의 모임에 저장했어요.');
+    feedback('보관함의 모임에 저장했어요.');
   }
   function repeat(item) {
     if(Together.reviewing() || choosing!==-1) {
@@ -223,6 +247,11 @@ const Library=(()=>{
     },'text-action'));
   }
 
+  function feedback(message) {
+    if($('#planner').open) $('#planStatus').textContent=message;
+    else if($('#group').open) $('#groupStatus').textContent=message;
+    else notify(message);
+  }
   function exportCalendar(m) {
     const description=[urlOf(m.place),...m.stops.map((p,i)=>(i+1)+'. '+p.name+' '+urlOf(p))].join('\n');
     const location=[m.place.name,Rendezvous.label(m.place)||address(m.place)].filter(Boolean).join(' · ');
@@ -234,14 +263,14 @@ const Library=(()=>{
     link.click();
     link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),45000);
-    $('#planStatus').textContent='캘린더 파일을 열어 약속을 추가하세요. 기본 일정은 1시간이에요.';
+    feedback('캘린더 파일을 열어 약속을 추가하세요. 기본 일정은 1시간이에요.');
   }
-  function cardTools(m) {
+  function cardTools(m,lobby=false) {
     const actions=element('div','library-actions');
-    const calendar=button('캘린더 추가',()=>exportCalendar(m),'outline');
-    calendar.id='calendarFile';
+    const calendar=button(lobby?'캘린더에 추가':'캘린더 추가',()=>exportCalendar(m),'outline');
+    if(!lobby) calendar.id='calendarFile';
     calendar.insertAdjacentHTML('afterbegin',icon('calendar'));
-    if(!m.archive) actions.append(button('모임 저장',()=>save(m),'outline'));
+    if(!m.archive) actions.append(button(lobby?'내 보관함에 저장':'모임 저장',()=>save(m),'outline'));
     actions.append(calendar);
     return actions;
   }
@@ -251,6 +280,15 @@ const Library=(()=>{
     $('#rememberCrew').onclick=()=>save();
     form.onsubmit=commit;
     $('#keepDialog').onclose=()=>{pending=null;};
+    const todayId=location.hash.match(/^#today=(\d+)$/)?.[1];
+    if(todayId) {
+      const item=read().plans.find(p=>p.id===Number(todayId));
+      history.replaceState(null,'',location.href.split('#')[0]);
+      const event=item && appointment(item);
+      if(event) Together.today(event);
+      else notify('이 브라우저에서 저장한 약속을 찾지 못했어요.');
+      return;
+    }
     const repeatId=location.hash.match(/^#again=(\d+)$/)?.[1];
     if(repeatId) {
       const item=read().plans.find(p=>p.id===Number(repeatId) && p.group);
@@ -259,5 +297,5 @@ const Library=(()=>{
       else notify('이 브라우저에서 저장한 모임을 찾지 못했어요.');
     }
   }
-  return {start,record,originTools,favorites,cardTools};
+  return {start,record,originTools,favorites,cardTools,archiveTools};
 })();

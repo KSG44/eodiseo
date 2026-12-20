@@ -83,7 +83,7 @@ export class RoomStore extends DurableObject {
       const {user}=access;
       let room;
       try {
-        room=Rooms.create(input.settings,input.member,user,catalog);
+        room=Rooms.create(input.settings,input.member,user,catalog,now);
       } catch (e) {
         return fail(400,e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message);
       }

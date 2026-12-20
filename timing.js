@@ -19,6 +19,11 @@ const TimeUI = (() => {
     };
   }
 
+  function arriveBy(station,minute,when) {
+    return graph.arriveBy(station,{minute,day:when.holiday?'END':Transit.dayFor(when.value),
+      previous:Transit.dayFor(when.value,-1)});
+  }
+
   function attach(list) {
     if (!list.length || list[0].legs) return;
     const routes=rows.map(row=>lookup(row));
@@ -177,5 +182,5 @@ const TimeUI = (() => {
       selectResult(ranked.indexOf(target));
     };
   }
-  return {date, today, clock, duration, person, describe, start, rank, attach, open, lookup};
+  return {date, today, clock, duration, person, describe, start, rank, attach, open, lookup, arriveBy};
 })();

@@ -59,7 +59,7 @@ const Transit = ((geo) => {
       return result;
     }
 
-    function typical(start, fewest) {
+    function typical(start, fewest, graph=edges) {
       const best = [], seen = new Map(), open = [];
       const cmp = (a,b) => (fewest && a.transfers-b.transfers) || a.sec-b.sec || a.transfers-b.transfers;
       function add(item) {
@@ -78,7 +78,7 @@ const Transit = ((geo) => {
       add({id:start,key:-1,sec:0,transfers:0,via:[],mode:'typical',scheduled:true});
       while (open.length) {
         const trip = open.pop();
-        for (const e of edges[trip.id]) {
+        for (const e of graph[trip.id]) {
           const change = trip.key!==-1 && trip.key!==e.key;
           const extra = trip.key===-1 ? 0 : change ? transfer : 30;
           const via = trip.key===e.key ? trip.via : trip.via.concat((change ? stations[trip.id].name + '에서 ' : '') + e.line);
@@ -89,7 +89,7 @@ const Transit = ((geo) => {
       return best;
     }
 
-    function scheduledTrips(start, day, previous, release) {
+    function segments(day, previous) {
       if (day+previous!==timetableDay) {
         timetableDay=day+previous;
         timetable=[];
@@ -105,9 +105,13 @@ const Transit = ((geo) => {
         addRuns(days[day],0,0);
         timetable.sort((a,b)=>a.dep-b.dep);
       }
+      return timetable;
+    }
+
+    function scheduledTrips(start, day, previous, release) {
       const best=[], riding=[];
       best[start]={end:release,transfers:-1,via:[]};
-      for (const seg of timetable) {
+      for (const seg of segments(day,previous)) {
         if (seg.dep<release) continue;
         const source=best[seg.from];
         let ride=riding[seg.train];
@@ -151,7 +155,48 @@ const Transit = ((geo) => {
           exit:end.walk ? stations[end.id].name : ''};
       };
     }
-    return {from};
+    let inbound;
+    function arriveBy(dest,{minute,day,previous}) {
+      if(!inbound){
+        inbound=stations.map(()=>[]);
+        edges.forEach((list,id)=>list.forEach(e=>inbound[e.to].push({...e,to:id})));
+      }
+      const id=ids.get(dest);
+      const end=inbound[id]?.length?{id,walk:0}:connect(dest);
+      const routes=end && typical(end.id,false,inbound);
+      const latest=[];
+      if(end && days[day] && inbound[end.id].some(e=>e.scheduled)) {
+        const runs=segments(day,previous);
+        const aboard=new Set();
+        latest[end.id]=minute*60-end.walk;
+        for(let i=runs.length-1;i>=0;i--){
+          const seg=runs[i];
+          if(!aboard.has(seg.train)){
+            const leave=latest[seg.to];
+            if(leave==null || seg.arr+(seg.to===end.id?0:transfer)>leave) continue;
+            aboard.add(seg.train);
+          }
+          if(latest[seg.from]==null || latest[seg.from]<seg.dep) latest[seg.from]=seg.dep;
+        }
+      }
+      return place=>{
+        const km=geo.distance(place,dest);
+        if(km<.001) return {minutes:0,mode:'same'};
+        const foot=km<=2?{minutes:Math.ceil(walking(km)/60),mode:'walk'}:null;
+        const start=connect(place);
+        const trip=start && routes?.[start.id];
+        if(!trip || start.id===end.id) return foot;
+        let leg;
+        if(trip.scheduled && latest[end.id]!=null) {
+          if(latest[start.id]==null) return foot;
+          leg={minutes:minute-Math.floor((latest[start.id]-start.walk)/60),mode:'schedule'};
+        } else {
+          leg={minutes:Math.ceil((trip.sec+start.walk+end.walk)/60),mode:trip.mode};
+        }
+        return foot && foot.minutes<=leg.minutes ? foot : leg;
+      };
+    }
+    return {from,arriveBy};
   }
 
   function summarize(legs) {

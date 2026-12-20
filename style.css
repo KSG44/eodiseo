@@ -772,3 +772,66 @@ body:has(dialog[open]) { overflow: hidden }
 @media(max-width:360px) {
   .journey-controls { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
+
+.archive-tools, .archive-summary { display:grid; gap:6px; grid-template-columns:minmax(0,1fr) }
+.archive-tools > strong { font-size:19px; letter-spacing:-.03em }
+.archive-tools .primary { margin-top:5px }
+.archive-summary { gap:3px; font-size:14px; color:var(--secondary) }
+.archive-summary strong { color:#33384d; font-size:15px }
+.archive-summary > span:empty { display:none }
+#keepHint .archive-summary, .archive-expiry { padding:12px; border-radius:12px; font-size:14px; line-height:1.5 }
+#keepHint .archive-summary { background:var(--surface); margin-bottom:12px }
+.archive-expiry { background:#fff6e8; color:#85420b }
+#group .library-actions button { min-height:44px }
+
+.edit-row { gap: 8px }
+#edit, #returnOptions { flex-shrink: 0 }
+#returnOptions { margin: -6px 0 -6px auto; color: var(--secondary); font-weight: 640; font-size: 14px; gap: 4px; padding: 5px 8px; background: var(--surface); border-radius: 8px }
+#returnOptions.set, #returnOptions:hover { color: var(--deep); background: var(--tint) }
+#returnOptions .icon, .return-plan .icon, .return-alternative .icon { width: 16px; height: 16px }
+#returnBody,.return-fields { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px }
+#returnEditor .dialog-top h2 { outline: none }
+#applyReturn { margin-top: 14px }
+.return-editor { padding: 0 13px; border-radius: 13px; border: 1px solid var(--line) }
+.return-editor .check-label { min-height: 46px; font-weight: 670; color: var(--secondary) }
+.return-editor .check-label input { flex-shrink: 0 }
+.return-fields { margin-bottom: 13px }
+.return-editor:has(input:checked) { border-color: #c7befc }
+.return-report { background: #eff8f5; color: #205c50; border-radius: 12px; font-size: 13px; padding: 12px 14px; font-variant-numeric: tabular-nums; line-height: 1.5 }
+.return-report strong { font-size: 14px; color: #155a49 }
+.return-report p { margin-top: 3px }
+.return-report:has(.return-warning) { background: #fff6eb; color: #684726 }
+.return-report:has(.return-warning) strong, .return-warning { color: #963c0b }
+.return-person { margin-top: 9px; padding-top: 8px; border-top: 1px solid #64776b30 }
+.return-person div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; font-size: 14px; font-weight: 650 }
+.return-person b { margin-left: auto }
+.return-plan .text-action,.return-report .text-action { color: var(--deep); min-height: 36px }
+.return-alternative { background: white; padding: 9px; margin-top: 6px; border-radius: 9px; font-weight: 680; color: #28594f; width: 100% }
+.detail .return-report { margin-top: 10px; padding-bottom: 6px }
+.return-report .return-person + p { margin-top: 12px }
+@media (max-width: 380px) {
+  #returnOptions, .edit-row #scopeLabel { font-size: 13px; padding-inline: 6px; gap: 3px }
+  .edit-row { gap: 5px }
+}
+
+.date-options, .date-times, .date-overview { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
+.date-options { margin-top:-4px }
+#addDate { min-height:38px; color:var(--deep); font-weight:640; font-size:14px }
+.day-settings { display:flex; align-items:center; gap:6px; justify-content:space-between; flex-wrap:wrap }
+.day-settings button { min-width:38px; min-height:36px }
+.date-window, .date-result { padding:12px; background:#f7f8fb; border-radius:13px; display:grid; gap:10px; grid-template-columns:minmax(0,1fr) }
+.date-window .check-label { font-weight:650; min-height:28px }
+.date-window .group-field>span { font-size:13px }
+.date-result { border:1px solid var(--line); background:#fff; gap:6px; padding:14px }
+.date-result.fits { border-color:#c8befe }
+.date-result.fits .stage { color:var(--deep); background:var(--tint) }
+.date-result button { margin-top:6px; min-height:42px; font-size:14px; font-weight:670 }
+.date-result button.soft { background:var(--tint); color:var(--deep) }
+.day-pick { color:#343954; font-size:15px; font-weight:610 }
+#reviewDate { margin-bottom:7px; color:var(--deep) }
+@media (max-width:460px) {
+  .date-options .day-settings { flex-direction:column; align-items:flex-start; gap:0 }
+  .date-options .day-settings .check-label { font-size:13px }
+  .date-options .day-settings button { padding:1px; min-height:28px; justify-content:start }
+  .date-window { padding:10px }
+}

@@ -107,6 +107,8 @@ const Planner=(()=>{
       return entry;
     });
 
+    const returns=element('div','return-plan');
+    editor.append(returns);
     function calculate(entry) {
       const {row,edit,route,minutes}=entry;
       entry.automatic=TimeUI.lookup({...row,manual:null},m.fewest,when)(place);
@@ -129,6 +131,7 @@ const Planner=(()=>{
       const validDate=Rooms.dateValid(date.value);
       const bad=entries.some(x=>!x.minutes.validity.valid || x.ready.validity.badInput || x.until.validity.badInput);
       m.at=answer.at;
+      Homebound.planner(m,returns);
       if(m.chosen==null && document.activeElement!==meeting) meeting.value=answer.at==null?'':clock(answer.at);
       auto.disabled=answer.suggested==null;
       auto.textContent=answer.suggested==null ? '시각 조율 필요' : '추천 '+clock(answer.suggested);
@@ -167,16 +170,13 @@ const Planner=(()=>{
   function commitTimes() {
     const m=model;
     if(m.confirm || m.final) return;
-    const current=ranked[selected]?.place;
     Object.assign(TimeUI.date,m.when);
     m.people.forEach(({ready,until,manual},i)=>{
       Object.assign(rows[i],{ready,until,manual:new Map(manual)});
     });
-    refresh(false);
-    const index=ranked.findIndex(item=>item.place===current);
-    if(index>0) {selected=index;drawResults();drawMap(false);}
     savedDraft={origins:[...rows],locations:rows.map(Travel.origin),preset:plan,place:m.place,
       at:m.chosen,stops:m.stops,title:m.title};
+    refresh(false,ranked[selected]?.place);
   }
 
   function go(step) {
@@ -214,12 +214,17 @@ const Planner=(()=>{
       };
       body.append(field('약속 이름',name));
     }
+    if(m.archive) body.append(Library.archiveTools(m),Rendezvous.render(m.place));
+    if(!m.final) {
+      const info=Homebound.summary(m.people,m.when,m.stops.at(-1)||m.place);
+      if(info) body.append(Homebound.report(info,m.at));
+    }
     const card=AppointmentCard.render(body,m,message,showMap,!m.confirm);
     if(m.confirm) {
       const confirm=button('이 약속으로 확정',async()=>{
         confirm.disabled=true;
         try {
-          await m.confirm({place:m.place.id,at:m.at,stops:m.stops.map(p=>p.id)});
+          await m.confirm({place:m.place.id,at:m.at,stops:m.stops.map(p=>p.id)},m.people[0].returnTrip);
           dialog.close();
           model=null;
         } catch(error) {
@@ -266,12 +271,22 @@ const Planner=(()=>{
   function build(place,people,when,title,stops,chosen=null,confirm=null,fewest=order==='changes') {
     model={place,people:people.map(p=>({...p,manual:new Map(p.manual)})),when:{...when},title,stops:[...stops],
       count:people.length,chosen,confirm,fewest};
+    if(!confirm) model.onReturnChange=()=>{
+      model.people.forEach(({returnTrip},i)=>{people[i].returnTrip=returnTrip;});
+      refresh(false,ranked[selected]?.place);
+    };
     go(0);
+  }
+  function canResume(p) {
+    return savedDraft?.place===p && savedDraft.preset===plan && savedDraft.origins.length===rows.length &&
+      rows.every((r,i)=>savedDraft.origins[i]===r && savedDraft.locations[i]===Travel.origin(r));
+  }
+  function lastStop(p) {
+    return canResume(p)?savedDraft.stops.at(-1)||p:plan||p;
   }
   function personal() {
     const p=ranked[selected].place;
-    const resume=savedDraft?.place===p && savedDraft.preset===plan && savedDraft.origins.length===rows.length &&
-      rows.every((r,i)=>savedDraft.origins[i]===r && savedDraft.locations[i]===Travel.origin(r));
+    const resume=canResume(p);
     build(p,rows,TimeUI.date,resume?savedDraft.title:'우리 모임',
       resume?savedDraft.stops:plan && plan!==p?[plan]:[],resume?savedDraft.at:null);
   }
@@ -279,9 +294,12 @@ const Planner=(()=>{
     const choice=state.choices.find(c=>c.place===place.id);
     build(place,people,{value:state.date,holiday:state.holiday},state.title,[],choice.at,confirm,!!choice.fewest);
   }
-  function final(state) {
-    model={own:state.me,region:state.region,place:places[state.final.place],count:state.members.length,when:{value:state.date},title:state.title,
+  function confirmed(state) {
+    return {own:state.me,region:state.region,place:places[state.final.place],count:state.members.length,when:{value:state.date},title:state.title,
       at:state.final.at,stops:state.final.stops.map(id=>places[id]),final:true};
+  }
+  function final(state) {
+    model=confirmed(state);
     go(2);
   }
   function start(){
@@ -298,5 +316,5 @@ const Planner=(()=>{
     go(2);
     $('#plannerTitle').textContent='보관한 약속';
   }
-  return {start,group,final,archive};
+  return {start,group,final,archive,confirmed,lastStop};
 })();

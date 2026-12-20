@@ -80,7 +80,8 @@ const Itinerary=((geo)=>{
     let kind='food';
     const surroundings=element('div','surroundings');
     surroundings.append(heading,tabs,highlights,search,choices,hint('직선거리 기준이에요. 이름을 눌러 카카오맵에서 위치와 영업 여부를 확인하세요.'));
-    body.append(timeline,info,controls,notice,surroundings,make);
+    const returns=element('div','return-plan');
+    body.append(timeline,info,controls,notice,returns,surroundings,make);
     function addStop(p,query) {
       if(model.stops.includes(p) || model.stops.length>=maxStops) return;
       model.stops.push(p);
@@ -165,6 +166,8 @@ const Itinerary=((geo)=>{
         }
         timeline.append(item);
       });
+      if(text && model.people.some(p=>p.returnTrip)) model.onReturnChange?.();
+      Homebound.planner(model,returns);
       quick.disabled=stops.length<2;
       info.textContent=stops.length ? '추가한 일정 '+stops.length+'/6 · 직선 합계 '+geo.describeDistance(length(place,stops)) :
         '약속 장소 다음에 들를 곳을 최대 6곳까지 담을 수 있어요.';

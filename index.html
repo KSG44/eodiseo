@@ -26,7 +26,9 @@
   <script defer src="library.js"></script>
   <script defer src="install.js"></script>
   <script defer src="card.js"></script>
+  <script defer src="homebound.js"></script>
   <script defer src="planner.js"></script>
+  <script defer src="dates.js"></script>
   <script defer src="together.js"></script>
   <script defer src="chooser.js"></script>
   <script defer src="map.js"></script>
@@ -146,8 +148,10 @@
       <div id="results" hidden>
         <div class="edit-row">
           <button id="edit"><svg class="icon"><use href="#i-back"/></svg><span>출발지 수정</span></button>
+          <button id="returnOptions" aria-haspopup="dialog"><svg class="icon"><use href="#i-train"/></svg>귀가 시간</button>
           <button id="scopeLabel" aria-haspopup="dialog" hidden><svg class="icon"><use href="#i-map"/></svg><span></span><svg class="icon"><use href="#i-down"/></svg></button>
         </div>
+        <button hidden id="reviewDate" class="text-action" aria-haspopup="dialog"></button>
         <div class="result-title">
           <h2 tabindex="-1">추천 장소</h2>
           <label id="sortControl"><select id="order" aria-label="추천 순서">
@@ -180,6 +184,15 @@
     </div>
   </main>
 
+  <dialog id="returnEditor" class="workshop" aria-labelledby="returnTitle">
+    <div class="dialog-top">
+      <h2 id="returnTitle" tabindex="-1" autofocus>귀가 시간</h2>
+      <button aria-label="닫기" class="close square"><svg class="icon"><use href="#i-cross"/></svg></button>
+    </div>
+    <div id="returnBody"></div>
+    <p id="returnStatus" class="group-status" role="status"></p>
+    <button id="applyReturn" class="primary wide">귀가 조건 적용</button>
+  </dialog>
   <dialog id="planner" class="workshop" aria-labelledby="plannerTitle">
     <div class="dialog-top">
       <h2 id="plannerTitle" tabindex="-1" autofocus>약속 만들기</h2>
@@ -251,11 +264,14 @@
       <li><b>지하철로 만날 땐 어떻게 하나요?</b><p>모두 같은 전철망의 지원 역을 선택하면 지하철 기준을 켤 수 있어요. 노선도상 정거장 수에 환승 한 번당 3을 더해, 가장 부담이 큰 사람의 합계가 작은 역부터 추천해요. 급행과 운행 시간은 반영하지 않아요.</p></li>
       <li><b>이동 시간을 비교해 보세요.</b><p>총 이동 시간순, 최장 시간 짧은순, 환승 적은순으로 비교할 수 있어요. 이동 시간 비교에서 각 칸을 누르면 경로를 보고 직접 확인한 분으로 바꿀 수 있어요. 구간 기준과 거리 추정은 실제 탑승 시각과 차이가 있어요.</p></li>
       <li><b>친구들과 함께 결정할 수 있어요.</b><p>친구 초대에서 방장이 모임을 만들고 링크나 초대 코드를 보내세요. 친구마다 출발지와 시간을 넣으면 방장이 후보를 고르고 한 사람당 한 곳에 투표해요. 코드로 참여할 땐 이 탭에서 투표 코드를 열고 응답 코드를 방장에게만 보내세요.</p></li>
+      <li><b>여러 날짜 중에 고를 수 있어요.</b><p>최대 세 날짜를 제안하고 각자 가능한 날과 시간을 한 번에 보내세요. 방장이 이동 시간까지 비교해 하루를 고르면 장소 투표가 시작돼요.</p></li>
       <li><b>약속 당일에 다시 들어오세요.</b><p>개인 기기에서 ‘이 브라우저에서 다시 참여하기’를 선택하면 같은 브라우저로 링크를 다시 열 수 있어요. 모임이 만료되기 전까지 약속 당일에 이동 상태나 늦는 시간을 직접 알릴 수 있어요. 실시간 위치는 공유하지 않아요.</p></li>
+      <li><b>링크가 약속 전에 만료되나요?</b><p>미리 내 보관함에 약속을 저장하세요. 약속 당일에 보관함에서 약속 카드를 열고 ‘오늘 모임 열기’를 누르세요. 새 링크를 받은 친구는 닉네임만 입력하면 돼요.</p></li>
       <li><b>약속 만들기에서 시간을 정하세요.</b><p>출발 가능 시각이나 표에 적힌 도착 시각을 적으면 가장 늦게 도착하는 사람에 맞춰 추천해요. 마지막 장소 주변에서 음식점과 카페, 공원, 명소를 최대 6곳까지 추가하고 지도에서 순서를 확인하세요.</p></li>
+      <li><b>돌아가는 기차가 있나요?</b><p>추천 장소 위의 ‘귀가 시간’에 역과 열차 출발 시각, 탑승 여유를 입력하세요. 마지막 장소에서 언제 떠나야 하는지 알려드려요. 희망 종료 시각을 넣으면 여유가 있는 후보를 먼저 보여 줘요. 시간표와 실제 운행은 다를 수 있어요.</p></li>
       <li><b>어떤 모임인가요?</b><p>약속 목적을 고르면 이동 조건이 좋은 후보 주변 1km에서 관련 장소를 찾아요. 집결 안내에서 만날 지점과 길찾기, 근처 카페를 확인하세요.</p></li>
       <li><b>다음에도 함께 만나세요.</b><p>출발지 칸을 눌러 자주 쓰는 장소를 추가하거나, 결과에서 출발지 조합을 저장하세요. 보관함에서 모임을 다시 열고 최근 추천 기록을 관리할 수 있어요.</p></li>
-      <li><b>공유하는 내용을 확인하세요.</b><p>저장한 장소는 이 브라우저에 남아요. 모임 참여 시 출발지와 시간은 방장과 본인에게 보여요. 링크 모임은 서버에 최대 24시간 남아요. 장소 공유에는 선택한 위치만, 약속 카드에는 모임 이름과 인원, 일시, 장소와 일정이 들어가요.</p></li>
+      <li><b>공유하는 내용을 확인하세요.</b><p>저장한 장소는 이 브라우저에 남아요. 출발지와 가능 시간, 귀가편은 방장과 본인만 볼 수 있어요. 링크 모임은 서버에 최대 24시간 남아요. 장소 공유에는 선택한 위치만, 약속 카드에는 모임 이름과 인원, 일시, 장소와 일정이 들어가요.</p></li>
     </ol>
     <p class="source">일반열차는 <a href="https://data.seoul.go.kr/dataList/OA-22522/F/1/datasetView.do" target="_blank" rel="noreferrer">서울시 공개 시각표</a>와 <a href="https://www.airportrailroad.com/train/normal/info/030/0" target="_blank" rel="noreferrer">공항철도</a> 구간 시간을 사용해요. 실시간 운행은 교통기관에서 확인하세요.</p>
     <p class="source">국내 장소와 노선은 <a href="https://download.geofabrik.de/asia/south-korea.html" target="_blank" rel="noreferrer">2026년 12월 19일 추출본</a>의 일부예요. 지도와 검색 데이터는 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap 기여자</a>의 자료를 가공해 <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noreferrer">ODbL 1.0</a>으로 제공해요. 주변 해안선은 <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a> 자료예요.</p>
