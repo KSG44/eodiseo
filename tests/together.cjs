@@ -23,7 +23,7 @@ const shot=async(page,name)=>{
 async function open(browser,url,width){
   const context=await browser.newContext({locale:'ko-KR',viewport:{width,height:width<600?820:900},reducedMotion:'reduce'});
   const page=await context.newPage();
-  page.setDefaultTimeout(7500);
+  page.setDefaultTimeout(process.env.EODISEO_WORKER ? 20000 : 7500);
   page.on('pageerror',err=>{pageIssues.push(err.message);console.error(err.message);});
   await context.route('**/*',route=>{
     const request=new URL(route.request().url());
@@ -144,6 +144,10 @@ async function together(browser,url,live){
     await exportCard(guest,'우리 서울 나들이');
     assert.equal(await host.textContent('.card-links'),await guest.textContent('.card-links'));
     await host.click('#planner .close');
+    await host.route('**/api/room',async route=>{
+      if(route.request().postDataJSON().op==='view') await new Promise(resolve=>setTimeout(resolve,500));
+      await route.continue();
+    });
     await host.click('#groupButton');
     await press(host,'모임 종료');
     await press(host,'확인');
@@ -274,6 +278,12 @@ async function ranking(browser){
   let browser;
   try{
     browser=await engines[engine].launch({env:{...process.env,HOME:home,CFFIXED_USER_HOME:home,TMPDIR:home}});
+    if(process.env.EODISEO_WORKER){
+      await together(browser,process.env.EODISEO_WORKER+'/',true);
+      assert.deepEqual(pageIssues,[]);
+      console.log('PASS',engine,'Worker 초대 링크, 투표, 일정 확정 및 종료');
+      return;
+    }
     await together(browser,'http://127.0.0.1:'+server.address().port+'/',true);
     await together(browser,file,false);
     await personal(browser);

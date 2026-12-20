@@ -131,4 +131,4 @@ if(require.main===module){
     console.log('모임은 최대 24시간 유지돼요. 종료하려면 Ctrl+C를 누르세요.');
   });
 }
-module.exports={createServer,catalogForRooms,lanAddress};
+module.exports={createServer,catalogForRooms,lanAddress,files,html};

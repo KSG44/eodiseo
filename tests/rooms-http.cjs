@@ -3,11 +3,12 @@ const {createServer,catalogForRooms}=require('../server.cjs');
 const {once}=require('node:events');
 
 (async()=>{
+  const target=process.env.EODISEO_WORKER;
   let now=100;
   const server=createServer({now:()=>now}).listen(0,'127.0.0.1');
   await once(server,'listening');
   try{
-    const root='http://127.0.0.1:'+server.address().port;
+    const root=target || 'http://127.0.0.1:'+server.address().port;
     let id;
     const post=async(user,op,body={},status=200,origin=root)=>{
       const r=await fetch(root+'/api/room',{method:'POST',headers:{origin,'Content-Type':'application/json'},
@@ -22,6 +23,7 @@ const {once}=require('node:events');
     assert.equal((await fetch(root+'/server.cjs')).status,404);
     assert.match(await (await fetch(root+'/')).text(),/data-live="true"/);
     await post('a','create',{member,settings},403,'https://example.org');
+    await post('a','create',{padding:'x'.repeat(8193)},413);
     const room=await post('a','create',{member,settings});
     id=room.id;
     await Promise.all(['b','c'].map(user=>post(user,'join',{member:{name:user,place:station+1}})));
@@ -37,8 +39,9 @@ const {once}=require('node:events');
     await post('a','confirm',{revision:all.revision,final:{place:station,at:780,stops:[]}});
     assert.equal((await post('c','view')).state.final.place,station);
     await post('c','close',{},403);
-    now+=86400001;
+    if(target) await post('a','close');
+    else now+=86400001;
     await post('a','view',{},404);
-    console.log('PASS host controls, simultaneous joins/votes, privacy, expiry');
+    console.log('PASS host controls, simultaneous joins/votes, privacy, '+(target?'close':'expiry'));
   } finally { server.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

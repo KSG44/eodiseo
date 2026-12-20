@@ -537,14 +537,22 @@ const Together = (() => {
       dialog.scrollTop=top;
     }
   }
-  async function open() {
+  async function refreshLobby() {
+    if(polling || session?.type!=='live') return;
+    const current=session;
+    polling=true;
+    try {await poll();} catch(error) {
+      if(session===current && dialog.open && screen==='lobby' && !busy) report(error);
+    } finally {polling=false;}
+  }
+  function open() {
     if(choosing!==-1) exitPick();
     closePopup();
     locating=null;
     if(!session) return profile();
     if(session.type==='guest') return replyView();
     lobby();
-    await poll();
+    void refreshLobby();
   }
   async function link() {
     const id=location.hash.match(/^#meet=([a-f0-9]{32})$/)?.[1];
@@ -571,12 +579,8 @@ const Together = (() => {
     $('#sendBallot').onclick=sendChoices;
     if(!live) return;
     window.addEventListener('hashchange',()=>run(link));
-    setInterval(async()=>{
-      if(!dialog.open || screen!=='lobby' || session?.type!=='live' || document.hidden || busy || polling) return;
-      polling=true;
-      try {await poll();} catch(error) {
-        if(dialog.open && screen==='lobby' && !busy) report(error);
-      } finally {polling=false;}
+    setInterval(()=>{
+      if(dialog.open && screen==='lobby' && !document.hidden && !busy) void refreshLobby();
     },3000);
     if(location.hash) run(link);
   }
