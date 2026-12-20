@@ -1,0 +1,263 @@
+'use strict';
+
+const Library=(()=>{
+  const key='eodiseo.library.v1';
+  const {button,hint}=UI;
+  const store=$('#bookmarks');
+  const tabs=$('#libraryTabs');
+  const status=$('#libraryStatus');
+  const panel=$('#libraryList');
+  const form=$('#keepPlan');
+  let active='places', pending;
+
+  function read() {
+    let data;
+    try {data=JSON.parse(localStorage.getItem(key));} catch {}
+    return {
+      favorites:Array.isArray(data?.favorites)?data.favorites.slice(0,12):[],
+      recent:Array.isArray(data?.recent)?data.recent.slice(0,12):[],
+      plans:Array.isArray(data?.plans)?data.plans.filter(p=>typeof p?.name==='string' && Number.isSafeInteger(p.id)).slice(0,20):[],
+      pause:data?.pause===true
+    };
+  }
+  function write(data) {
+    try { localStorage.setItem(key,JSON.stringify(data));return true; }
+    catch { return false; }
+  }
+
+  // Place indexes may move when the catalogue is updated. Never substitute a different place.
+  const ref=p=>p && Number.isInteger(p.id)?[p.id,idOf(p)]:null;
+  function resolve(value) {
+    if(!Array.isArray(value) || !Number.isInteger(value[0])) return null;
+    const p=places[value[0]];
+    return p && idOf(p)===value[1]?p:null;
+  }
+  const decode=list=>list.map(resolve).filter(Boolean);
+  const favorites=()=>decode(read().favorites);
+  function record(list) {
+    if(Together.reviewing() || !list.length || rows.some(row=>!ref(row.place))) return;
+    const data=read();
+    if(data.pause) return;
+    const merged=[...new Set([...list,...decode(data.recent)])].slice(0,12).map(ref);
+    if(JSON.stringify(merged)===JSON.stringify(data.recent)) return;
+    data.recent=merged;
+    write(data);
+  }
+  function originTools(place) {
+    const toggle=$('#pinOrigin');
+    toggle.hidden=!ref(place);
+    if(toggle.hidden) return;
+    const included=favorites().includes(place);
+    toggle.setAttribute('aria-pressed',String(included));
+    toggle.innerHTML=icon('save');
+    toggle.append(included?'자주 쓰는 출발지에서 빼기':'자주 쓰는 출발지에 추가');
+    toggle.onclick=()=>{
+      const data=read();
+      const list=decode(data.favorites).filter(p=>p!==place);
+      if(!included && list.length>=12) return notify('출발지는 12곳까지 저장할 수 있어요.');
+      data.favorites=(included?list:[place,...list]).map(ref);
+      closePopup();
+      notify(write(data)?included?'출발지에서 뺐어요.':'출발지에 추가했어요.':'브라우저 저장소를 사용할 수 없어요.');
+    };
+  }
+
+  function archive(m) {
+    return {place:ref(m.place),date:m.when.value,at:m.at,count:m.count,stops:m.stops.map(ref)};
+  }
+  function appointment(item) {
+    const a=item.event;
+    if(!a || !Rooms.dateValid(a.date) || !Number.isInteger(a.at) || a.at<0 || a.at>=1440 ||
+      !Number.isInteger(a.count) || a.count<2 || a.count>8 || !Array.isArray(a.stops) || a.stops.length>6) return;
+    const place=resolve(a.place), stops=decode(a.stops);
+    if(place && stops.length===a.stops.length) return {place,stops,when:{value:a.date},at:a.at,count:a.count,title:item.name};
+  }
+  function save(m) {
+    const group=m?.final;
+    const name=m?.title || (region?region+' 모임':rows.length+'명 모임');
+    let caption;
+    if(group) {
+      const me=m.own;
+      pending={event:archive(m),region:m.region,group:true};
+      if(me) pending.mine={name:me.name,place:ref(places[me.place])};
+      caption='약속 카드와 내 닉네임·출발지만 이 브라우저에 저장해요. 다시 모일 때는 새 링크를 공유하세요.';
+    } else {
+      if(Together.reviewing()) return;
+      pending={region,category,purpose,plan:ref(plan),order,
+        origins:rows.map(r=>({place:ref(r.place),mode:r.arrival?.mode,arrival:ref(r.arrival?.place)}))};
+      if(m) pending.event=archive(m);
+      caption='이 브라우저에 출발지와 교통편, 검색 조건'+(m?'과 약속 카드':'')+'를 저장해요. 다시 찾을 때 출발 시각은 새로 정할 수 있어요.';
+      if(pending.origins.some(o=>!o.place)) caption+=' 지도에서 직접 고른 위치와 현재 위치는 저장하지 않아요.';
+    }
+    $('#keepName').value=name;
+    $('#keepHint').textContent=caption;
+    $('#keepStatus').textContent='';
+    $('#keepDialog').showModal();
+    $('#keepName').select();
+  }
+  function commit(e) {
+    e.preventDefault();
+    const data=read(), name=$('#keepName').value.trim();
+    const warn=text=>{$('#keepStatus').textContent=text;};
+    if(!name) return warn('모임 이름을 입력해 주세요.');
+    if(data.plans.length>=20) return warn('모임은 20개까지 보관할 수 있어요. 보관함에서 이전 모임을 정리해 주세요.');
+    data.plans.unshift({...pending,id:Date.now(),name});
+    if(!write(data)) return warn('브라우저 저장소를 사용할 수 없어요.');
+    $('#keepDialog').close();
+    if($('#planner').open) $('#planStatus').textContent='보관함의 모임에 저장했어요.';
+    else notify('보관함의 모임에 저장했어요.');
+  }
+  function repeat(item) {
+    if(Together.reviewing() || choosing!==-1) {
+      status.textContent='후보 고르기나 지도 선택을 마친 뒤 다시 열어 주세요.';
+      return;
+    }
+    if(item.group) {
+      store.close();
+      if(Together.active()) {
+        window.open('#again='+item.id,'_blank','noopener');
+        return;
+      }
+      const p=resolve(item.mine?.place);
+      Together.again({name:item.name,region:regionNames.includes(item.region)?item.region:null,
+        mine:p && typeof item.mine.name==='string'?{place:p.id,name:item.mine.name}:null});
+      return;
+    }
+    if(!Array.isArray(item.origins) || item.origins.length<2 || item.origins.length>colors.length) return;
+    store.close();
+    locating=null;
+    region=regionNames.includes(item.region)?item.region:null;
+    plan=region?resolve(item.plan):null;
+    purpose=Object.hasOwn(Purpose.labels,item.purpose)?item.purpose:'';
+    rows=item.origins.map(o=>{
+      const row=draft(resolve(o?.place));
+      const arrival=resolve(o?.arrival);
+      if(row.place && region && arrival && Rooms.modes.includes(o.mode)) row.arrival={mode:o.mode,place:arrival};
+      return row;
+    });
+    selectCategory(Object.hasOwn(categories,item.category)?item.category:'station');
+    order=Array.from($('#order').options).some(o=>o.value===item.order)?item.order:'balanced';
+    if(!region && order==='travel') order='balanced';
+    Object.assign(TimeUI.date,{value:TimeUI.today(),holiday:false});
+    renderFields();
+    showEditor();
+    refresh();
+    notify(rows.every(r=>r.place)?'출발지를 불러왔어요. 이번 약속에 맞게 수정하세요.':'빈 출발지를 다시 선택해 주세요.');
+  }
+
+  function saveChange(data) {
+    if(write(data)) draw(active);
+    else status.textContent='브라우저 저장소를 사용할 수 없어요.';
+  }
+  function removeButton(title,fn) {
+    const b=button('',fn,'square');
+    b.setAttribute('aria-label',title+' 삭제');
+    b.innerHTML=icon('cross');
+    return b;
+  }
+  function planItem(item) {
+    const section=element('article','kept-meeting');
+    const head=element('div','place-row');
+    const event=appointment(item);
+    const origins=Array.isArray(item.origins)?item.origins.map(o=>resolve(o?.place)?.name||'미지정').join(' · '):'';
+    const subtitle=event?item.event.date+' · '+TimeUI.clock(event.at)+' · '+event.place.name:origins;
+    const info=element('div');
+    info.append(element('strong','',item.name),element('p','',subtitle));
+    head.append(info,removeButton(item.name,()=>{
+      const data=read();
+      data.plans=data.plans.filter(p=>p.id!==item.id);
+      saveChange(data);
+    }));
+    const actions=element('div','actions');
+    if(event) actions.append(button('약속 카드',()=>{store.close();Planner.archive(event);},'outline'));
+    actions.append(button(item.group?'다시 초대하기':'출발지 불러오기',()=>repeat(item),'soft'));
+    section.append(head,actions);
+    return section;
+  }
+  function placeItem(place) {
+    const line=element('div','lib-location');
+    const link=element('a');
+    link.href=urlOf(place);
+    link.rel='noreferrer';
+    link.target='_blank';
+    link.append(element('b','',place.name),element('p','',address(place)));
+    link.insertAdjacentHTML('beforeend',icon('open'));
+    line.append(link);
+    if(active==='recent') line.append(saveButton(place));
+    line.append(removeButton(place.name,()=>{
+      const data=read();
+      data[active]=data[active].filter(o=>resolve(o)!==place);
+      saveChange(data);
+    }));
+    return line;
+  }
+  function draw(key) {
+    active=key;
+    status.textContent='';
+    for(const b of tabs.children) b.setAttribute('aria-pressed',String(b.dataset.page===key));
+    $('#savedList').hidden=key!=='places';
+    panel.hidden=key==='places';
+    panel.replaceChildren();
+    if(key==='places') return drawSaved();
+    const data=read();
+    if(key==='plans') {
+      if(!data.plans.length) panel.append(hint('추천 결과에서 출발지 조합을 저장하거나 약속 카드에서 모임을 저장해 보세요.'));
+      for(const item of data.plans) panel.append(planItem(item));
+      return;
+    }
+    if(key==='recent') {
+      const toggle=UI.input('pauseHistory','checkbox');
+      toggle.checked=!data.pause;
+      toggle.onchange=()=>saveChange({...read(),pause:!toggle.checked});
+      const label=element('label','check-label');
+      label.append(toggle,'최근 추천 12곳을 이 브라우저에 기록');
+      panel.append(label);
+    }
+    const list=decode(data[key]);
+    if(!list.length) panel.append(hint(key==='recent'?'기록된 추천 장소가 없어요.':'출발지 입력란을 누르고 자주 쓰는 출발지에 추가해 보세요.'));
+    else if(key==='favorites') panel.append(hint('출발지 입력란을 누르면 아래 장소를 바로 고를 수 있어요.'));
+    for(const p of list) panel.append(placeItem(p));
+    if(key==='recent' && list.length) panel.append(button('최근 기록 지우기',()=>{
+      const latest=read();
+      latest.recent=[];
+      saveChange(latest);
+    },'text-action'));
+  }
+
+  function exportCalendar(m) {
+    const description=[urlOf(m.place),...m.stops.map((p,i)=>(i+1)+'. '+p.name+' '+urlOf(p))].join('\n');
+    const location=[m.place.name,Rendezvous.label(m.place)||address(m.place)].filter(Boolean).join(' · ');
+    const text=calendarFile({title:m.title,date:m.when.value,minute:m.at,description,location});
+    const link=element('a');
+    link.href=URL.createObjectURL(new Blob([text],{type:'text/calendar;charset=utf-8'}));
+    link.download='어디서볼까-'+m.when.value+'.ics';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href),45000);
+    $('#planStatus').textContent='캘린더 파일을 열어 약속을 추가하세요. 기본 일정은 1시간이에요.';
+  }
+  function cardTools(m) {
+    const actions=element('div','library-actions');
+    const calendar=button('캘린더 추가',()=>exportCalendar(m),'outline');
+    calendar.id='calendarFile';
+    calendar.insertAdjacentHTML('afterbegin',icon('calendar'));
+    if(!m.archive) actions.append(button('모임 저장',()=>save(m),'outline'));
+    actions.append(calendar);
+    return actions;
+  }
+  function start(){
+    $('#saved').onclick=()=>{draw('places'); store.showModal();};
+    for(const b of tabs.children) b.onclick=()=>draw(b.dataset.page);
+    $('#rememberCrew').onclick=()=>save();
+    form.onsubmit=commit;
+    $('#keepDialog').onclose=()=>{pending=null;};
+    const repeatId=location.hash.match(/^#again=(\d+)$/)?.[1];
+    if(repeatId) {
+      const item=read().plans.find(p=>p.id===Number(repeatId) && p.group);
+      history.replaceState(null,'',location.href.split('#')[0]);
+      if(item) repeat(item);
+      else notify('이 브라우저에서 저장한 모임을 찾지 못했어요.');
+    }
+  }
+  return {start,record,originTools,favorites,cardTools};
+})();

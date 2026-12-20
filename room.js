@@ -75,7 +75,27 @@ const Rooms = (() => {
       people:new Map([[host,member(owner,catalog)]]),votes:new Map(),choices:[],final:null};
   }
 
-  function act(room,user,cmd,catalog) {
+  function koreaDay(date,at,now=Date.now()) {
+    const start=Date.parse(date+'T00:00:00+09:00');
+    return {today:now>=start && now<start+86400000,remaining:start+at*60000-now};
+  }
+  function act(room,user,cmd,catalog,now=Date.now()) {
+    if(cmd.op==='journey') {
+      const mine=room.people.get(user);
+      check(mine && room.phase==='done' && koreaDay(room.settings.date,room.final.at,now).today,
+        '약속 당일에만 참여자가 상태를 바꿀 수 있어요.');
+      const {step,minutes}=cmd;
+      check(['waiting','moving','arrived','late'].includes(step));
+      const journey={step};
+      if(step==='late') {
+        check(Number.isInteger(minutes) && minutes>=1 && minutes<=180,'늦는 시간은 1~180분으로 입력하세요.');
+        journey.minutes=minutes;
+      }
+      if(mine.journey?.step===step && mine.journey.minutes===journey.minutes) return;
+      mine.journey=journey;
+      room.revision++;
+      return;
+    }
     check(room.phase!=='done','이미 확정한 모임이에요.');
     const host=room.host===user;
     const requireHost=()=>{
@@ -144,11 +164,16 @@ const Rooms = (() => {
 
   function view(room,user) {
     const host=room.host===user;
+    const me=room.people.get(user)||null;
+    const members=[...room.people.values()].map(p=>{
+      if(host) return p;
+      return me && p.journey ? {name:p.name,journey:p.journey} : {name:p.name};
+    });
     return {...room.settings,phase:room.phase,revision:room.revision,round:room.round,
-      host,me:room.people.get(user)||null,members:[...room.people.values()].map(p=>host?p:{name:p.name}),
+      host,me,members,
       choices:room.choices,counts:room.choices.map(c=>[...room.votes.values()].filter(id=>id===c.place).length),
       mine:room.votes.get(user)??null,final:room.final};
   }
-  return {create,view,act,check,config,member,candidates,finalPlan,dateValid,modes};
+  return {create,view,act,check,config,member,candidates,finalPlan,dateValid,modes,koreaDay};
 })();
 if (typeof module!=='undefined') module.exports=Rooms;

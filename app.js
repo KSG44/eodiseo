@@ -16,7 +16,8 @@ const typeNames = {
 const legacyStorageKey = 'dulsai.bookmarks.v1';
 const storageKey = 'eodiseo.bookmarks.v1';
 const groups = {}, candidates = {};
-let places, example, saved, byRail;
+let places, example, saved, byRail, rankForPurpose;
+let purpose = '';
 let regionNames, region = null, plan = null, planStop = null, comparing = false;
 let rows = [], category = 'station', order = 'balanced', ranked = [], selected = 0;
 let editing = -1, matches = [], highlighted = -1, choosing = -1, locating = null, toastTimer;
@@ -86,16 +87,21 @@ function positionSort() {
   const host = region && !editor.hidden ? $('#typeHeading') : $('.result-title');
   const sort = $('#sortControl');
   if (sort.parentElement !== host) host.append(sort);
+  const control = $('#purposeControl');
+  const title = editor.hidden ? $('.result-title h2') : $('#typeHeading h2');
+  if (control.previousElementSibling !== title) title.after(control);
+  $('#purpose').value = purpose;
 }
 
 function refresh(refit = true) {
   selected = 0;
   const origins = rows.map(Travel.origin);
   const ready = origins.every(Boolean);
+  const limit = purpose ? Purpose.poolSize : 3;
   const canRoute = ready && category === 'station';
   planStop = Travel.nearestStop(plan, groups.station);
   const travel = order === 'travel' && (!plan || !!planStop);
-  const metro = canRoute ? byRail(origins, {region, all:travel, onward:travel ? planStop : null}) : [];
+  const metro = canRoute ? byRail(origins, {region, all:travel, limit, onward:travel ? planStop : null}) : [];
   if (ready && !metro.length && order === 'rail') order = region ? 'travel' : 'balanced';
   const hasRail = metro.length > 0 || (canRoute && travel && !!planStop && byRail(origins, {region}).length > 0);
   $('#byRail').hidden = !!region || !hasRail;
@@ -108,10 +114,13 @@ function refresh(refit = true) {
   const flights = new Set(rows.filter(r => r.arrival?.mode === '항공').map(Travel.origin));
   const available = flights.size ? {...candidates, station:[...candidates.station, ...flights]} : candidates;
   if (!ready) ranked = [];
-  else if (Transit.sorts.includes(order)) ranked = TimeUI.rank(available[category]);
+  else if (Transit.sorts.includes(order)) ranked = TimeUI.rank(available[category], limit);
   else if (order === 'rail') ranked = metro;
-  else if (order === 'travel') ranked = Travel.rank({rows, candidates:available, category, region, plan, metro:travel ? metro : []});
-  else ranked = Meet.rank(origins, available[category], order, region);
+  else if (order === 'travel') ranked = Travel.rank({rows, candidates:available, category, region, plan, limit, metro:travel ? metro : []});
+  else ranked = Meet.rank(origins, available[category], order, region, limit);
+  if (purpose && ranked.length) {
+    ranked = rankForPurpose(ranked, purpose, order, new Set(rows.filter(r=>r.arrival).map(Travel.origin)));
+  }
   if (!results.hidden) TimeUI.attach(ranked);
   comparing = !results.hidden && ranked.length > 1 && !!(ranked[0].hubsOnly || ranked[0].anchor);
   $('#pick').disabled = rows.length === colors.length && origins.every(Boolean);
@@ -157,6 +166,7 @@ function changeRegion(next) {
 }
 
 function tripExample() {
+  purpose = '';
   region = '서울';
   order = 'travel';
   plan = Travel.firstStops(groups, region).find(p => p.name === '경복궁');
@@ -266,7 +276,8 @@ function openPopup(i) {
   const list = $('#options');
   list.replaceChildren();
   highlighted = -1;
-  matches = query ? Meet.search(places, query) : [];
+  Library.originTools(rows[i].place);
+  matches = query ? Meet.search(places, query) : Library.favorites();
   if (query && !matches.length) {
     list.append(element('p', '', '일치하는 장소가 없어요. 다른 이름으로 검색하거나 지도에서 선택해 주세요.'));
   }
@@ -383,6 +394,7 @@ function showResults() {
   results.hidden = false;
   refresh();
   panel.scrollTop = 0;
+  Library.record(ranked.map(item=>item.place));
   $('#results h2').focus({preventScroll:true});
   window.scrollTo(0, 0);
 }
@@ -454,6 +466,7 @@ function firstLeg(item) {
 
 function selectResult(index) {
   selected = index;
+  Library.record([ranked[index].place]);
   drawResults();
   drawMap();
   $('#ranked .selected .place-summary').focus({preventScroll:true});
@@ -465,6 +478,7 @@ function drawResults() {
   const travel = order === 'travel';
   const timed = Transit.sorts.includes(order);
   $('#resultTools').hidden = !ranked.length;
+  $('#rememberCrew').hidden = Together.reviewing() || !rows.some(r=>Number.isInteger(r.place?.id));
   const journey = plan ? '첫 일정까지의 ' : '합류까지의 ';
   $('#explanation').textContent = {
     fast:'모두의 예상 이동 시간을 더해 짧은 순으로 골랐어요.',
@@ -488,6 +502,17 @@ function drawResults() {
     $('.footnote').textContent = '교통편을 고르기 전이라 출발지에서 잰 직선거리를 표시해요. 도착지를 정하면 그곳부터 다시 계산해요.';
   }
   if (timed) $('.footnote').textContent='이동 시간이 있는 후보만 비교해요. 교통편을 고르면 내린 곳부터 계산해요. 실시간 운행은 반영하지 않아요.';
+  if (purpose && ranked.length) {
+    const match = ranked.some(item=>item.purposeNote);
+    const reason = purpose==='visitors' ? '타지역 친구가 이용할 역·터미널·공항과의 거리도 고려했어요.'
+      : '이동 조건이 비슷하면 ‘'+Purpose.labels[purpose]+'’에 맞는 장소가 가까운 곳을 추천해요.';
+    $('#explanation').textContent = match ? reason
+      : '주변 1km에 ‘'+Purpose.labels[purpose]+'’ 관련 자료가 없어 기본 순서로 보여드려요.';
+    if(match) $('.footnote').textContent += ' 주변 장소는 지도에 등록된 이름과 유형을 기준으로 골랐어요. 영업 여부와 이용 조건을 확인해 주세요.';
+  }
+  if (timed && rows.some(r=>r.ready!=null || r.until!=null)) {
+    $('#explanation').textContent += ' 가능한 시간에 맞는 후보를 우선해요.';
+  }
   $('#ranked').replaceChildren();
   if (!ranked.length) {
     const empty = element('div', 'empty');
@@ -514,6 +539,10 @@ function drawResults() {
     const access = accessInfo(place);
     if (access && current) info.append(element('span', 'access', access));
     info.append(element('span', 'address', extra));
+    if (!current) {
+      info.append(element('span','rank-metrics', Purpose.metrics(item).label));
+      if (item.purposeNote) info.append(element('span','purpose-note',item.purposeNote));
+    }
     summary.append(element('span', 'rank', index + 1), info);
     summary.onclick = () => selectResult(index);
     top.append(summary, saveButton(place));
@@ -521,6 +550,14 @@ function drawResults() {
     if (current) {
       const detail = element('div', 'detail');
       detail.append(actions(place));
+      const facts = element('div', 'rank-facts');
+      facts.append(element('strong','',Purpose.metrics(item).label));
+      if (rows.some(row=>row.arrival)) facts.append(element('p','','교통편을 선택한 사람은 내린 곳부터 계산해요.'));
+      const comparison = Purpose.compare(item,ranked);
+      if (comparison) facts.append(element('p','',comparison));
+      if (item.purposeNote) facts.append(element('p','purpose-note',item.purposeNote));
+      if (item.conflict) facts.append(element('p','conflict','이 후보는 출발·도착 시각 조율이 필요해요.'));
+      detail.append(facts);
       const why = region && recommendationNote(item);
       if (why) {
         const reason = element('p', 'reason');
@@ -561,7 +598,7 @@ function drawResults() {
           list.append(line);
         }
       });
-      detail.append(list);
+      detail.append(list, Rendezvous.render(place));
       if (plan) detail.append(firstLeg(item));
       card.append(detail);
     }
@@ -579,7 +616,7 @@ function actions(place) {
   const share = element('button', 'primary');
   share.innerHTML = icon('share') + '장소 공유';
   share.onclick = () => {
-    $('#shareText').value = `여기서 만나요!\n${place.name} · ${address(place)}\n${urlOf(place)}`;
+    $('#shareText').value = ['여기서 만나요!', place.name+' · '+address(place), Rendezvous.label(place), urlOf(place)].filter(Boolean).join('\n');
     $('#copyStatus').textContent = '';
     $('#share').showModal();
   };
@@ -718,6 +755,7 @@ function bindControls() {
   $('#exampleTrip').onclick = tripExample;
   $('#reset').onclick = () => {
     locating = null;
+    purpose = '';
     const keepTrip = region && sampleOrigins();
     rows = !region && rows.length === 2 && !rows.some(row => row.text) ? example.map(draft) : [draft(null), draft(null)];
     if (!keepTrip) {
@@ -745,6 +783,12 @@ function bindControls() {
     order = order === 'rail' ? (region ? 'travel' : 'balanced') : 'rail';
     refresh();
   };
+  for (const [key, label] of Object.entries(Purpose.labels)) $('#purpose').add(new Option(label, key));
+  $('#purpose').onchange = e => {
+    purpose = e.target.value;
+    closePopup();
+    refresh();
+  };
   $('#order').onchange = e => { order = e.target.value; refresh(); };
   $('#pick').onclick = () => {
     const i = rows.findIndex(r => !r.place);
@@ -755,7 +799,6 @@ function bindControls() {
   $('#cancelPick').onclick = exitPick;
   $('#confirmPick').onclick = () => usePoint(choosing, EodiseoMap.center(), false);
   $('#locate').onclick = locate;
-  $('#saved').onclick = () => { drawSaved(); $('#bookmarks').showModal(); };
   $('#help').onclick = () => $('#info').showModal();
   window.addEventListener('storage', event => {
     if (event.key && event.key !== storageKey && event.key !== legacyStorageKey) return;
@@ -827,6 +870,7 @@ async function start() {
     }
   }
   for (const station of groups.station) station.lines?.sort();
+  rankForPurpose = Purpose.build(groups, Travel);
   byRail = Meet.buildRail(groups.station, data.lines);
   TimeUI.start(groups.station,data.lines,days);
   Object.assign(candidates, {
@@ -843,6 +887,8 @@ async function start() {
   refresh();
   Together.start();
   Planner.start();
+  Library.start();
+  Install.start();
   $('#boot').hidden = true;
   $('#submit').disabled = false;
 }

@@ -349,7 +349,7 @@ body:has(dialog[open]) { overflow: hidden }
   .bar nav button + button { margin-left: 0 }
   .bar nav button + button::before, #help span { display: none }
   main { height: auto }
-  .map { position: relative; height: clamp(264px, calc(100svh - 594px - env(safe-area-inset-bottom)), min(40svh,460px)) }
+  .map { position: relative; height: clamp(264px, calc(100svh - 576px - env(safe-area-inset-bottom)), min(40svh,460px)) }
   #safe { inset: 0 0 16px }
   .credit { bottom: 20px; right: 10px; border-radius: 5px; font-size: 10px }
   #scale { left: 13px; bottom: 24px; font-size: 10px }
@@ -432,7 +432,7 @@ body:has(dialog[open]) { overflow: hidden }
   .heading, .travel-tools + .heading { margin: 10px 0 7px }
   #submit { margin-top: 10px }
 }
-@media (max-width: 760px) and (max-height: 690px) {
+@media (max-width: 760px) and (max-height: 839px) {
   .panel { padding-top: 12px }
   .intro { height: 47px; margin-bottom: 7px }
   .intro img { width: 73px; top: -4px }
@@ -667,4 +667,108 @@ body:has(dialog[open]) { overflow: hidden }
   .traveler-name .edit-time { font-size: 12px }
   .traveler-name strong { font-size: 14px }
   .waypoint .place-link .icon { display: none }
+}
+
+#typeHeading, .result-title { flex-wrap: wrap; gap: 6px 9px }
+#purposeControl { position: relative; display: flex; align-items: center; margin-right: auto; margin-block: -3px; color: var(--secondary) }
+#purpose { appearance: none; -webkit-appearance: none; cursor: pointer; background: var(--surface); border-radius: 99px; font-size: 13px; font-weight: 620; padding: 6px 23px 6px 10px }
+#purposeControl .icon { position: absolute; pointer-events: none; width: 14px; right: 6px }
+#purposeControl:has(option:checked:not([value=""])) { color: var(--deep) }
+#purposeControl:has(option:checked:not([value=""])) select { background: var(--tint) }
+#typeHeading #sortControl, .result-title #sortControl { margin-left: auto }
+.rank-facts { margin-top: 12px; padding: 11px 13px; background: #f5f5fd; color: #4d516d; border-radius: 11px; font-size: 14px; line-height: 1.45 }
+.rank-facts strong { color: #413994; font-weight: 710; font-variant-numeric: tabular-nums }
+.rank-facts p { margin-top: 4px }
+.rank-facts .purpose-note { font-weight: 610; color: #146958 }
+.rank-facts .conflict { font-weight: 610; color: #934a16 }
+.rank-metrics { display: block; margin-top: 3px; font-size: 13px; font-weight: 590; color: #504695 }
+@media (max-width: 380px), (min-width: 761px) and (max-width: 1130px) {
+  #typeHeading, .result-title { column-gap: 6px }
+  #purpose { font-size: 12px; padding-left: 8px; padding-right: 20px }
+  #order { font-size: 13px; padding-left: 0; padding-right: 16px }
+  .rank-facts { font-size: 13px }
+}
+.place-summary .purpose-note { display: block; font-size: 13px; color: #146958; margin-top: 3px }
+
+.rendezvous { background: #f6f5fe; border-radius: 12px; color: #454361; font-size: 14px }
+.detail .rendezvous { margin-top: 14px }
+.rendezvous summary { list-style: none; padding: 12px; cursor: pointer; display: flex; align-items: center; gap: 9px }
+.rendezvous summary::-webkit-details-marker { display: none }
+.rendezvous summary:focus-visible { outline: 3px solid #937dff; border-radius: inherit }
+.rendezvous summary span { flex: 1 }
+.rendezvous summary small { display: block; font-size: 12px; font-weight: 620; color: var(--deep); margin-bottom: 1px }
+.rendezvous summary b { font-weight: 680; color: #332965 }
+.rendezvous summary .icon { color: var(--deep); width: 18px }
+.rendezvous[open] summary .icon:last-child { transform: rotate(180deg) }
+.point-content { padding: 0 13px 13px; overflow-wrap: anywhere }
+.point-content p + p { margin-top: 6px }
+.point-content a { display: inline-flex; align-items: center; gap: 4px; color: var(--deep) }
+.point-content .icon { width: 15px; height: 15px }
+.point-sources { display: flex; flex-wrap: wrap; gap: 0 15px; margin: 0 0 5px; font-size: 13px; font-weight: 590 }
+.point-sources a { min-height: 34px }
+.point-actions { display: flex; gap: 6px; margin-bottom: 10px }
+.point-actions > * { flex: 1; background: white; border-radius: 9px; justify-content: center; gap: 4px; min-height: 40px; font-size: 13px; color: #403d60; font-weight: 650 }
+.point-feedback:not(:empty) { margin-bottom: 10px; font-size: 13px }
+.point-feedback textarea { display: block; width: 100%; background: white; border-radius: 5px; padding: 7px; margin-top: 6px; font-size: 16px }
+.point-content strong { font-weight: 640; font-size: 13px }
+.point-content .point-cafe { display: flex; color: #33384d; gap: 7px; min-height: 38px }
+.point-cafe span { flex: 1; font-weight: 560 }
+.point-cafe b { font-size: 13px; color: #575978; font-weight: 570 }
+.point-content small { display: block; font-size: 12px; color: #656481 }
+
+/* 보관함과 설치 */
+#pinOrigin { width:calc(100% - 10px); margin:2px 5px; padding:8px 4px; font-size:14px; color:var(--secondary); border-radius:9px; font-weight:570 }
+#pinOrigin[aria-pressed=true] {color:var(--deep)}
+#pinOrigin[aria-pressed=true] .icon {fill:currentColor}
+#pinOrigin .icon {height:17px;width:17px}
+#rememberCrew {width:100%;border:0;margin-top:10px;color:var(--deep);background:var(--tint)}
+#libraryTabs {display:flex;gap:3px;margin-bottom:18px;padding:4px;background:var(--surface);border-radius:13px}
+#libraryTabs button {flex:1;padding:9px 0;font-size:14px;border-radius:10px;color:var(--secondary);font-weight:600}
+#libraryTabs [aria-pressed=true] {background:white;box-shadow:0 1px 4px #31205416;color:var(--deep);font-weight:740}
+#libraryList,#keepPlan {display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.kept-meeting {padding:13px 14px;border-radius:15px;border:1px solid var(--line)}
+.kept-meeting .place-row {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px}
+#bookmarks .hint {font-size:14px;color:var(--secondary);padding:16px;background:#f7f8fc;border-radius:12px}
+#bookmarks #libraryStatus:not(:empty),#keepStatus:not(:empty) {margin-top:10px;font-size:14px;color:#ad411d}
+.lib-location {display:flex;align-items:center;gap:3px;border-bottom:1px solid var(--line);padding:0 0 10px 4px}
+.lib-location a {min-width:0;flex:1;position:relative;padding-right:24px}
+.lib-location a .icon {position:absolute;right:4px;top:6px;width:16px;height:16px;color:var(--muted)}
+.library-actions {display:flex;gap:8px}
+.library-actions button {flex:1;padding:11px 4px;font-size:14px;font-weight:640}
+#installGuide {background:var(--tint);color:var(--secondary);padding:16px;margin:0 0 20px;border-radius:15px}
+#installGuide h3 {color:var(--deep);font-size:16px;margin-bottom:6px}
+#installGuide p {font-size:14px;line-height:1.55}
+#installGuide .library-actions {margin-top:12px;flex-direction:column}
+#offlineStatus:not(:empty) {margin-top:10px}
+@media(max-width:360px) {
+  #libraryTabs button {font-size:13px}
+  #bookmarks {padding:16px}
+  .kept-meeting {padding:11px}
+}
+.resume-option { border-top:1px solid var(--line); padding-top:8px }
+.remember-seat { min-height:40px; color:#1c1d2a; font-weight:650 }
+.resume-option .hint { margin-left:24px }
+.reunion-day { display:grid; gap:10px; padding:14px; border:1px solid var(--line); border-radius:16px }
+.journey-clock { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px; color:var(--secondary); font-size:14px; font-weight:650 }
+.journey-clock strong { font-size:23px; letter-spacing:-.02em; font-variant-numeric:tabular-nums }
+.journey-controls { display:grid; gap:6px; grid-template-columns:repeat(4,minmax(0,1fr)) }
+.journey-step { min-height:42px; padding:5px 1px; background:#f3f5f9; font-size:14px; font-weight:620; color:#3b4258; border-radius:10px }
+.journey-step[aria-pressed=true] { color:white; background:var(--purple) }
+.journey-late { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:14px }
+.journey-late input { width:76px }
+.journey-late button { margin-left:auto }
+.participant b { overflow-wrap:anywhere }
+.journey-badge { display:inline-block; margin-left:6px; padding:4px 7px; background:#ebedf3; color:#4a5063; border-radius:8px }
+.journey-badge[data-step=moving] { color:#3654a7; background:#e6ecff }
+.journey-badge[data-step=arrived] { color:#126049; background:#dcf4ea }
+.journey-badge[data-step=late] { color:#99460e; background:#ffeedc }
+@media(max-width:520px) {
+  #group .group-form :is(select,input:not([type=checkbox])) { font-size:16px; min-height:44px }
+  .group-toolbar button { min-height:42px }
+  .reunion-day { padding:10px }
+  .journey-clock strong { font-size:21px }
+  .journey-step { font-size:13px }
+}
+@media(max-width:360px) {
+  .journey-controls { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }

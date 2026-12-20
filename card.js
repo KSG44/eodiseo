@@ -10,6 +10,8 @@ const AppointmentCard=(()=>{
   }
   function text({title,place,when,at,count,stops},links=true) {
     const lines=[title+' · '+count+'명',dateLabel(when.value)+' '+TimeUI.clock(at),'약속 장소  '+place.name+' · '+address(place)];
+    const meeting=Rendezvous.label(place);
+    if(meeting) lines.push('추천 만남 지점  '+meeting);
     if(links) lines.push(urlOf(place));
     stops.forEach((p,i)=>{
       lines.push((i+1)+'. '+p.name+' · '+address(p));
@@ -55,7 +57,8 @@ const AppointmentCard=(()=>{
     const addressLines=wrap(address(place),770,32,530);
     const offset=Math.max(0,(titleLines.length-2)*48);
     const rows=stops.map(p=>wrap(p.name,595,41,660));
-    const stopTop=779+offset+(placeLines.length-1)*70+(addressLines.length-1)*40;
+    const meeting=Rendezvous.label(place);
+    const stopTop=779+offset+(placeLines.length-1)*70+(addressLines.length-1)*40+(meeting?66:0);
     const stopsHeight=rows.reduce((n,lines)=>n+lines.length*50+58,0);
     const height=stopTop+stopsHeight+(stops.length ? 208 : 188);
     canvas.height=height;
@@ -115,6 +118,7 @@ const AppointmentCard=(()=>{
     pin(147,divide+90,30,purple);
     placeLines.forEach((t,i)=>type(t,213,divide+95+i*70,60,780,ink,770));
     addressLines.forEach((t,i)=>type(t,213,divide+158+(placeLines.length-1)*70+i*40,32,530,secondary,770));
+    if(meeting) type('추천  ·  '+meeting,213,stopTop-57,38,710,purple,760);
     let y=stopTop, previous=divide+170;
     rows.forEach((lines,i)=>{
       const meters=Meet.describeDistance(Meet.distance(i?stops[i-1]:place,stops[i]));

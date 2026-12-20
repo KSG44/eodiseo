@@ -19,6 +19,8 @@ for (const file of files) {
     fs.copyFileSync(path.join(root, file), target);
   }
 }
+const offline=require('./offline.cjs')(files,fs.readFileSync(path.join(output,'index.html')));
+fs.writeFileSync(path.join(output,'service-worker.js'),offline);
 fs.writeFileSync(path.join(build, 'catalog.json'), JSON.stringify(catalogForRooms()));
 fs.writeFileSync(path.join(output, '_headers'), `/*
   X-Content-Type-Options: nosniff

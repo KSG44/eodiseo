@@ -10,6 +10,7 @@ const font = 'assets/PretendardVariable.woff2';
 const styles = read('style.css').replace(font, 'data:font/woff2;base64,' + encoded(font));
 const scripts = [];
 const html = read('index.html')
+  .replace(/  <link rel="(?:manifest|apple-touch-icon)"[^>]+>\n/g,'')
   .replace('<link rel="stylesheet" href="style.css">', () => '<style>' + styles + '</style>')
   .replaceAll(/assets\/(friends|mark)\.svg/g, file => 'data:image/svg+xml;base64,' + encoded(file))
   .replace('href="./index.html"', 'href=""')

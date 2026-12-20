@@ -11,7 +11,7 @@ const Together = (() => {
   let session, screen, busy=false, snapshot, draftRevision;
   const firstRefresh=3000;
   const maxDelay={collect:30000,vote:15000,done:60000};
-  let refreshTimer, pendingView, refreshError, lastSync=0, retryAt=0;
+  let dayTimer, refreshTimer, pendingView, refreshError, lastSync=0, retryAt=0;
   const seats=new Map();
 
   function userFor(id,type,created) {
@@ -29,7 +29,7 @@ const Together = (() => {
   async function request(input) {
     const response=await fetch('/api/room',{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),
-      credentials:'omit', signal:AbortSignal.timeout(10000)
+      credentials:'same-origin', signal:AbortSignal.timeout(10000)
     });
     const data=await response.json();
     if (!response.ok) throw Object.assign(Error(data.error || '모임을 열지 못했어요.'),{status:response.status,id:input.id});
@@ -70,9 +70,11 @@ const Together = (() => {
   dialog.addEventListener('close',()=>{
     if(dialog.open) return;
     removeChallenge();
+    clearTimeout(dayTimer);
     clearTimeout(refreshTimer);
   });
   function display(next,title) {
+    clearTimeout(dayTimer);
     clearTimeout(refreshTimer);
     removeChallenge();
     screen=next;
@@ -289,9 +291,9 @@ const Together = (() => {
     return {remove,render,get token(){return token;}};
   }
 
-  function profile() {
+  function profile({preset}={}) {
     const state=session?.state;
-    const mine=state?.me||session?.packet?.member;
+    const mine=state?.me||session?.packet?.member||preset?.mine;
     const creating=!state;
     display('profile',creating?'친구들과 약속 잡기':state.title);
     if(creating) {
@@ -300,15 +302,15 @@ const Together = (() => {
       body.append(hint(state.date+' · '+(state.region||'지역 제한 없음')+' · '+(mine?'내 정보 수정':'모임 참여')));
     }
     const form=element('form','group-form');
-    const title=input('groupName','text','우리 모임');
-    const date=input('groupDate','date',TimeUI.date.value);
+    const title=input('groupName','text',preset?.name||'우리 모임');
+    const date=input('groupDate','date',preset?TimeUI.today():TimeUI.date.value);
     const holiday=input('groupHoliday','checkbox');
     const area=element('select');
     area.id='groupRegion';
     for (const name of ['',...Object.keys(Travel.provinces),...regionNames.filter(a=>a.includes(' ')).sort((a,b)=>a.localeCompare(b,'ko'))]) {
       area.add(new Option(name || '어디든',name));
     }
-    area.value=region||'';
+    area.value=(preset?preset.region:region)||'';
     if(creating){
       const checkHoliday=element('label','check-label');
       holiday.checked=TimeUI.date.holiday;
@@ -321,7 +323,7 @@ const Together = (() => {
     mode.id='memberMode';
     for (const name of ['',...Rooms.modes]) mode.add(new Option(name || '직접 이동',name));
     mode.value=mine?.mode||'';
-    const origin=searchBox('내 출발지',()=>places,places[mine?.place],()=>rows.map(r=>r.place).filter(p=>p?.id!=null));
+    const origin=searchBox('내 출발지',()=>places,places[mine?.place],()=>[...new Set([...Library.favorites(),...rows.map(r=>r.place).filter(p=>p?.id!=null)])]);
     const arrivalWrap=element('div');
     const ready=input('memberReady','time',mine?.ready!=null?TimeUI.clock(mine.ready):'');
     const until=input('memberUntil','time',mine?.until!=null?TimeUI.clock(mine.until):'');
@@ -344,7 +346,7 @@ const Together = (() => {
     form.append(pair(field('내 이름',nick),field('교통편',mode)),origin.wrap,arrivalWrap,
       pair(readyField,field('늦어도 만날 시각',until)),hint('시간은 선택 사항이에요. 출발지와 교통편, 시간은 방장에게 전달되고 참여자끼리는 닉네임만 보여요.'));
     const useCode=input('useCode','checkbox');
-    useCode.checked=!live;
+    useCode.checked=!live || creating && !navigator.onLine;
     if(creating) {
       if(live) {
         const method=element('label','check-label');
@@ -354,6 +356,18 @@ const Together = (() => {
       form.append(hint(live ? (loopback?'이 주소는 같은 컴퓨터에서만 열려요. 다른 기기와는 모임 코드를 이용하세요.':'링크는 같은 서버에 접속할 수 있는 친구에게만 보내세요. 모임은 최대 24시간 동안 유지돼요.') :
         '파일 모드에서는 초대와 투표 코드를 주고받아요. 모임이 끝날 때까지 이 탭을 열어 두세요.'));
     } else if(state.phase==='vote') form.append(hint('정보를 변경하면 이번 투표를 종료하고 다시 모집해요.'));
+    const remember=input('rememberSeat','checkbox');
+    if(live && (loopback || location.protocol==='https:') &&
+        (creating || session.type==='live' && !mine)) {
+      const label=element('label','check-label remember-seat');
+      label.append(remember,element('span','','이 브라우저에서 다시 참여하기'));
+      const note=hint('같은 링크를 열면 모임이 끝날 때까지 권한이 유지돼요. 개인 기기에서만 선택하세요.');
+      const choice=element('div','resume-option');
+      choice.hidden=useCode.checked;
+      choice.append(label,note);
+      useCode.addEventListener('change',()=>{choice.hidden=useCode.checked;});
+      form.append(choice);
+    }
     const submit=element('button','primary wide',creating?'모임 만들기':mine?'내 정보 저장':'참여하기');
     submit.id='submitMember';
     form.append(submit);
@@ -375,7 +389,7 @@ const Together = (() => {
             const turnstile=challenge?.token;
             check(!sitekey || turnstile,'보안 확인을 완료해 주세요.');
             let created;
-            try {created=await request({user,op:'create',settings,member,turnstile});}
+            try {created=await request({user,op:'create',settings,member,turnstile,remember:remember.checked});}
             catch(error) {
               challenge?.render();
               throw error;
@@ -388,7 +402,7 @@ const Together = (() => {
           lobby();
         } else if(session.type==='guest') reply({op:'join',member});
         else if(session.type==='live' && JSON.stringify(member)===JSON.stringify(mine)) lobby();
-        else await act({op:'join',member});
+        else await act({op:'join',member,remember:remember.checked});
       });
     };
     body.append(form);
@@ -398,6 +412,7 @@ const Together = (() => {
   }
 
   function setState(data) {
+    if(session.type==='live') session.remembered=data.remembered;
     if(session.state.revision!==data.state.revision) session.delay=firstRefresh;
     session.state=data.state;
     if(snapshot && (data.state.phase!=='collect'||data.state.revision!==draftRevision)) restoreEditor();
@@ -443,6 +458,68 @@ const Together = (() => {
     return places[choice.place].name+(choice.at==null?'':' · '+TimeUI.clock(choice.at));
   }
 
+  const journeyLabels={waiting:'출발 전',moving:'이동 중',arrived:'도착',late:'늦어요'};
+  function arrivalPanel(s) {
+    const section=element('section','reunion-day');
+    const clock=element('div','journey-clock');
+    const label=element('span');
+    const time=element('strong');
+    clock.append(label,time);
+    section.append(clock);
+    const today=Rooms.koreaDay(s.date,s.final.at).today;
+    const shared=session.type==='live' && !!s.me;
+    if(shared && today) {
+      const controls=element('div','journey-controls');
+      controls.setAttribute('role','group');
+      controls.setAttribute('aria-label','내 상태 알리기');
+      const mine=s.me.journey;
+      const update=(step,minutes)=>{
+        if(step!==mine?.step || minutes!==mine?.minutes) return act({op:'journey',step,minutes});
+      };
+      const later=input('lateMinutes','number',mine?.minutes??10);
+      later.min='1';later.max='180';
+      later.inputMode='numeric';
+      later.setAttribute('aria-label','늦는 시간(분)');
+      const send=button('알리기',()=>{
+        check(later.value && later.validity.valid,'늦는 시간은 1~180분으로 입력하세요.');
+        return update('late',later.valueAsNumber);
+      },'outline');
+      const delay=element('div','journey-late');
+      delay.append(later,element('span','','분 늦어요'),send);
+      delay.hidden=true;
+      for (const [step,text] of Object.entries(journeyLabels)) {
+        const action=button(text,()=>{
+          if(step!=='late') return update(step);
+          delay.hidden=!delay.hidden;
+          action.setAttribute('aria-expanded',String(!delay.hidden));
+          if(!delay.hidden) later.focus();
+        },'journey-step');
+        action.dataset.step=step;
+        if(step==='late') action.setAttribute('aria-expanded','false');
+        action.setAttribute('aria-pressed',String(step===mine?.step));
+        controls.append(action);
+      }
+      section.append(controls,delay,hint('내가 누른 상태만 참여자에게 보여요. 위치는 공유되지 않아요.'));
+    } else if(shared && Rooms.koreaDay(s.date,s.final.at).remaining>0) {
+      const start=Date.parse(s.date+'T00:00:00+09:00');
+      section.append(hint(start>=session.expires?'모임이 약속일 전에 만료돼요. 약속 카드를 미리 저장하세요.':
+        '약속 당일에 이곳에서 출발과 도착을 알릴 수 있어요.'));
+    }
+    function tick(){
+      if(!section.isConnected || !dialog.open || screen!=='lobby') return;
+      const remaining=Rooms.koreaDay(s.date,s.final.at);
+      if(!busy && today!==remaining.today) {lobby();return;}
+      const sec=Math.ceil(Math.abs(remaining.remaining)/1000);
+      const parts=[Math.floor(sec/3600)%24,Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0'));
+      label.textContent=remaining.remaining>=0?'약속까지':'약속 시각 경과';
+      time.textContent=(sec>=86400?Math.floor(sec/86400)+'일 ':'')+parts.join(':');
+      dayTimer=setTimeout(tick,1000);
+    }
+    body.append(section);
+    tick();
+    return shared && today;
+  }
+
   function lobby() {
     const s=session.state;
     display('lobby',s.title);
@@ -451,14 +528,18 @@ const Together = (() => {
     const head=element('div','room-head');
     head.append(element('span','stage',stage),element('span','',s.date+' · '+(s.region || '어디든')+' · '+count+'명'));
     body.append(head);
+    let sharing=false;
     if(s.phase==='done'){
       const p=places[s.final.place];
       const summary=element('div','confirmed');
-      summary.append(element('strong','',TimeUI.clock(s.final.at)+' · '+p.name),hint([p.id,...s.final.stops].map(id=>places[id].name).join(' → ')));
+      summary.append(element('strong','',TimeUI.clock(s.final.at)+' · '+p.name));
+      if(s.final.stops.length) summary.append(hint([p.id,...s.final.stops].map(id=>places[id].name).join(' → ')));
       body.append(summary,button('약속 카드 열기',()=>{
         dialog.close();
         Planner.final(s);
       },'primary wide'));
+      sharing=arrivalPanel(s);
+      body.append(Rendezvous.render(p));
     } else if(!s.me) {
       if(s.phase==='collect') body.append(button('내 출발지 입력',profile,'primary wide'));
       else body.append(hint('투표가 시작됐어요. 방장에게 참여자 모집을 요청하세요.'));
@@ -496,6 +577,13 @@ const Together = (() => {
       const line=element('div','participant');
       line.innerHTML=badge(i);
       line.append(element('b','',member.name),element('span','',i===0?'방장':member.name===s.me?.name?'나':''));
+      if(sharing){
+        const state=member.journey;
+        const caption=state?.step==='late'?state.minutes+'분 늦음':journeyLabels[state?.step]||'미입력';
+        const chip=element('span','journey-badge',caption);
+        chip.dataset.step=state?.step||'';
+        line.lastChild.append(chip);
+      }
       if(s.host || member.name===s.me?.name) {
         const mine=s.host ? member : s.me;
         line.append(element('small','',places[mine.place].name+(mine.mode?' · '+mine.mode+' → '+places[mine.arrival].name:'')+
@@ -514,6 +602,12 @@ const Together = (() => {
     const toolbar=element('div','group-toolbar');
     if(s.me && s.phase!=='done') toolbar.append(button('내 정보 수정',profile,'text-action'));
     if(session.type==='live') toolbar.append(button('새로고침',()=>poll(true),'text-action'));
+    if(session.type==='live' && session.remembered){
+      toolbar.append(button('이 기기에서 지우기',()=>confirmAction('이 탭에서 나가고 이 브라우저의 자동 복원을 해제해요. 이미 열어 둔 다른 탭은 직접 닫아 주세요. 계속할까요?',async()=>{
+        await request({op:'forget',id:session.id,user:session.user});
+        forget();
+      }),'text-action'));
+    }
     if(s.host) {
       toolbar.append(button('모임 종료',()=>confirmAction('모임을 종료하면 모두의 정보가 사라져요. 종료할까요?',async()=>{
         if(session.type==='live') await request({op:'close',id:session.id,user:session.user});
@@ -522,13 +616,14 @@ const Together = (() => {
     } else {
       toolbar.append(button('모임 나가기',()=>confirmAction('이 모임에서 나갈까요?',async()=>{
         if(s.me && s.phase!=='done') await request({op:'leave',id:session.id,user:session.user});
+        else if(session.remembered) await request({op:'forget',id:session.id,user:session.user});
         forget();
       }),'text-action'));
     }
     body.append(toolbar);
     refreshError=null;
     session.delay??=firstRefresh;
-    if(s.phase==='done') session.delay=maxDelay.done;
+    if(s.phase==='done' && !sharing) session.delay=maxDelay.done;
     scheduleRefresh();
   }
   function confirmAction(label,fn) {
@@ -557,7 +652,7 @@ const Together = (() => {
       arrival:p.mode ? {mode:p.mode,place:places[p.arrival]} : null}));
   }
   function importGroup(s) {
-    if(!snapshot) snapshot={rows,region,plan,category,order,date:{...TimeUI.date}};
+    if(!snapshot) snapshot={rows,region,plan,category,order,purpose,date:{...TimeUI.date}};
     draftRevision=s.revision;
     rows=groupRows(s);
     region=s.region;
@@ -581,6 +676,7 @@ const Together = (() => {
     region=original.region;
     plan=original.plan;
     order=original.order;
+    purpose=original.purpose;
     Object.assign(TimeUI.date,original.date);
     selectCategory(original.category);
     renderFields();
@@ -659,10 +755,21 @@ const Together = (() => {
           data.state.revision<current.state.revision) return;
       if(refreshError && status.textContent===refreshError) status.textContent='';
       refreshError=null;
-      if(force || current.state.revision!==data.state.revision) {
+      if(force || current.state.revision!==data.state.revision || current.remembered!==data.remembered) {
         const top=dialog.scrollTop;
+        const late=body.querySelector('.journey-late:not([hidden]) input');
+        const editing=late && document.activeElement===late;
+        const guide=body.querySelector('.rendezvous[open]');
         setState(data);
         lobby();
+        if(late && $('#lateMinutes')){
+          const control=$('#lateMinutes');
+          control.value=late.value;
+          control.parentElement.hidden=false;
+          body.querySelector('[data-step="late"].journey-step').setAttribute('aria-expanded','true');
+          if(editing) control.focus({preventScroll:true});
+        }
+        if(guide && body.querySelector('.rendezvous')) body.querySelector('.rendezvous').open=true;
         dialog.scrollTop=top;
       } else {
         current.delay=Math.min(current.delay*2,maxDelay[current.state.phase]);
@@ -725,5 +832,5 @@ const Together = (() => {
     window.addEventListener('offline',()=>clearTimeout(refreshTimer));
     if(location.hash) run(link);
   }
-  return {start,controls,reviewing:()=>!!snapshot,back:()=>{restoreEditor();lobby();},open:()=>run(open)};
+  return {start,controls,active:()=>!!session,again:preset=>{if(!session) profile({preset});},reviewing:()=>!!snapshot,back:()=>{restoreEditor();lobby();},open:()=>run(open)};
 })();

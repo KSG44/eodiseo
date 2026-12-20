@@ -25,7 +25,7 @@ const Meet = (() => {
 
   const within = (place, region) => !region || place.area === region || !!place.area?.startsWith(region + ' ');
 
-  function rank(origins, candidates, order, region) {
+  function rank(origins, candidates, order, region, limit = 3) {
     const center = {
       lat: origins.reduce((sum, p) => sum + p.lat, 0) / origins.length,
       lon: origins.reduce((sum, p) => sum + p.lon, 0) / origins.length
@@ -39,7 +39,7 @@ const Meet = (() => {
     results.sort(order === 'average'
       ? (a, b) => Math.round(a.average * 10) - Math.round(b.average * 10) || a.max - b.max
       : (a, b) => a.max - b.max || a.average - b.average);
-    return results.slice(0, 3);
+    return results.slice(0, limit);
   }
 
   function buildRail(stations, lines) {
@@ -97,7 +97,7 @@ const Meet = (() => {
       return best;
     }
 
-    return (origins, {region, onward, all = false} = {}) => {
+    return (origins, {region, onward, all = false, limit = 3} = {}) => {
       if (!origins.every(p => platforms.has(p)) || (onward && !platforms.has(onward))) return [];
       const routes = origins.map(p => tripsFrom(p));
       // Follow the edges backwards to price every meeting station → first stop, including one-way tracks.
@@ -114,7 +114,7 @@ const Meet = (() => {
         });
       }
       if (all) return results;
-      return results.sort((a, b) => a.worst - b.worst || a.total - b.total || a.max - b.max).slice(0, 3);
+      return results.sort((a, b) => a.worst - b.worst || a.total - b.total || a.max - b.max).slice(0, limit);
     };
   }
 

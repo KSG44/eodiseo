@@ -131,7 +131,7 @@ const Travel = ((geo) => {
     return result;
   }
 
-  function rank({rows, candidates, category, region, plan, metro}) {
+  function rank({rows, candidates, category, region, plan, metro, limit=3}) {
     const origins = rows.map(origin);
     const province = provinceOf(region);
     const outside = rows.every(row => !row.arrival && row.place.area && !geo.within(row.place, province));
@@ -174,10 +174,10 @@ const Travel = ((geo) => {
       }
     }
     return results.sort((a,b) => a.effort - b.effort || b.staying - a.staying ||
-      (a.worst || 0) - (b.worst || 0) || a.average - b.average || a.max - b.max).slice(0, 3);
+      (a.worst || 0) - (b.worst || 0) || a.average - b.average || a.max - b.max).slice(0, limit);
   }
 
-  return { provinces, regions, findRegions, firstStops, landmarks, searchArrival, arrivals, airports, origin, nearestStop, rank };
+  return { provinces, hubs, regions, findRegions, firstStops, landmarks, searchArrival, arrivals, airports, origin, nearestStop, rank };
 })(typeof module === 'undefined' ? Meet : require('./meet.js'));
 
 if (typeof module !== 'undefined') module.exports = Travel;

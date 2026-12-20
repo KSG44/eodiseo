@@ -28,9 +28,10 @@ const TimeUI = (() => {
     }
   }
 
-  function rank(candidates) {
+  function rank(candidates,limit) {
+    const fits=rows.some(r=>r.ready!=null || r.until!=null) ? legs=>Schedule.suggest(rows,legs).valid : null;
     return Transit.rank(rows.map(Travel.origin), candidates,
-      rows.map(row=>lookup(row,order==='changes')), region, order);
+      rows.map(row=>lookup(row,order==='changes')), region, order, limit, fits);
   }
 
   function describe(leg) {
@@ -143,6 +144,7 @@ const TimeUI = (() => {
       }));
     });
     addRow('합계',ranked.map(item=>item.time ? item.time.total+'분' : '미완성'));
+    addRow('평균',ranked.map(item=>item.time ? Math.round(item.time.total/rows.length)+'분' : '미완성'));
     addRow('최장',ranked.map(item=>item.time ? item.time.worst+'분' : '미완성'));
     addRow('환승 합계',ranked.map(item=>item.time?.changes!=null ? item.time.changes+'회' : '미확인'));
     if(rows.some(p=>p.ready!=null || p.until!=null)) {

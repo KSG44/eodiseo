@@ -1,5 +1,6 @@
 import {checkLimit, checkCreation} from './protection.mjs';
 import { DurableObject } from 'cloudflare:workers';
+import Access from './room-access.cjs';
 import Rooms from './room.js';
 import catalog from './.build/catalog.json';
 
@@ -39,7 +40,8 @@ export default {
         if(denied) return denied;
       }
       delete input.turnstile;
-      return await env.ROOMS.getByName('rooms').handle(input);
+      const access=Access.accessFor(input,url.origin,request.headers.get('cookie')||'');
+      return await env.ROOMS.getByName('rooms').handle(input,access);
     } catch {
       return fail(503,'잠시 후 다시 시도해 주세요.');
     }
@@ -67,10 +69,18 @@ export class RoomStore extends DurableObject {
     await this.schedule();
   }
 
-  async handle(input) {
-    const {user,op}=input;
+  async handle(input,access) {
+    const {op}=input;
     const now=Date.now();
+    function respond(id,data,status=200) {
+      const cookie=Access.replyCookie(access,id,data,now);
+      if(data.state) data.remembered=!!data.state.me && (access.restored || access.save);
+      const response=reply(data,status);
+      if(cookie) response.headers.set('Set-Cookie',cookie);
+      return response;
+    }
     if (op==='create') {
+      const {user}=access;
       let room;
       try {
         room=Rooms.create(input.settings,input.member,user,catalog);
@@ -85,29 +95,32 @@ export class RoomStore extends DurableObject {
       const expires=now+86400000;
       this.sql.exec('INSERT INTO rooms (id,expires,data) VALUES (?,?,?)',id,expires,encode(room));
       await this.schedule();
-      return reply({id,state:Rooms.view(room,user),expires});
+      return respond(id,{id,state:Rooms.view(room,user),expires});
     }
 
     const {id}=input;
     const row=validId(id) && this.sql.exec('SELECT data,expires FROM rooms WHERE id=? AND expires>?',id,now).toArray()[0];
-    if (!row) return fail(404,'모임이 만료됐거나 종료됐어요.');
+    if (!row) return respond(id,{error:'모임이 만료됐거나 종료됐어요.'},404);
     const room=JSON.parse(row.data);
+    room.people=new Map(room.people);
+    access=Access.selectSeat(access,input.user,room.people);
+    const {user}=access;
+    if(op==='forget') return respond(id,{forgotten:true});
     if (op==='close') {
       if (user!==room.host) return fail(403,'방장만 종료할 수 있어요.');
       this.sql.exec('DELETE FROM rooms WHERE id=?',id);
-      return reply({closed:true});
+      return respond(id,{closed:true});
     }
-    room.people=new Map(room.people);
     room.votes=new Map(room.votes);
     if (op!=='view') {
       const revision=room.revision;
       try {
-        Rooms.act(room,user,input,catalog);
+        Rooms.act(room,user,input,catalog,now);
       } catch (e) {
         return fail(400,e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message);
       }
       if (revision!==room.revision) this.sql.exec('UPDATE rooms SET data=? WHERE id=?',encode(room),id);
     }
-    return reply({id,state:Rooms.view(room,user),expires:row.expires});
+    return respond(id,{id,state:Rooms.view(room,user),expires:row.expires});
   }
 }

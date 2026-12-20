@@ -231,7 +231,8 @@ const Planner=(()=>{
       body.append(hint('확정하면 투표가 종료돼요. 약속 카드를 열어 친구들과 공유하세요.'),confirm,
         button('투표로 돌아가기',()=>{dialog.close();Together.open();},'text-action'));
     }
-    if(m.final) body.append(button('모임으로 돌아가기',()=>{dialog.close();Together.open();},'text-action'));
+    if(!m.confirm) body.append(Library.cardTools(m));
+    if(m.final && !m.archive) body.append(button('모임으로 돌아가기',()=>{dialog.close();Together.open();},'text-action'));
   }
 
   function showMap(){
@@ -279,7 +280,7 @@ const Planner=(()=>{
     build(place,people,{value:state.date,holiday:state.holiday},state.title,[],choice.at,confirm,!!choice.fewest);
   }
   function final(state) {
-    model={place:places[state.final.place],count:state.members.length,when:{value:state.date},title:state.title,
+    model={own:state.me,region:state.region,place:places[state.final.place],count:state.members.length,when:{value:state.date},title:state.title,
       at:state.final.at,stops:state.final.stops.map(id=>places[id]),final:true};
     go(2);
   }
@@ -292,5 +293,10 @@ const Planner=(()=>{
       hideMap();
     });
   }
-  return {start,group,final};
+  function archive(event) {
+    model={...event,final:true,archive:true};
+    go(2);
+    $('#plannerTitle').textContent='보관한 약속';
+  }
+  return {start,group,final,archive};
 })();

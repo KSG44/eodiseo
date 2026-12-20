@@ -7,6 +7,7 @@ const {gunzipSync}=require('node:zlib');
 const {randomBytes}=require('node:crypto');
 const {isIPv4}=require('node:net');
 const {networkInterfaces}=require('node:os');
+const {accessFor,selectSeat,replyCookie}=require('./room-access.cjs');
 const Rooms=require('./room.js');
 const Travel=require('./travel.js');
 
@@ -25,11 +26,11 @@ function catalogForRooms(){
 }
 
 const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
-const files=new Set(['index.html','style.css','assets/friends.svg','assets/mark.svg','assets/PretendardVariable.woff2',
+const files=new Set(['app.webmanifest','assets/icon-180.png','assets/icon-192.png','assets/icon-512.png','index.html','style.css','assets/friends.svg','assets/mark.svg','assets/PretendardVariable.woff2',
   'assets/Pretendard-LICENSE.txt']);
 for(const [,src] of html.matchAll(/<script defer src="((?:data\/)?[a-z-]+\.js)"/g)) files.add(src);
 for (const file of fs.readdirSync(path.join(__dirname,'data/map'))) if (/^[\w]+\.js$/.test(file)) files.add('data/map/'+file);
-const types={'.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml',
+const types={'.png':'image/png','.webmanifest':'application/manifest+json','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml',
   '.woff2':'font/woff2','.txt':'text/plain; charset=utf-8','.html':'text/html; charset=utf-8'};
 const validId=s=>typeof s==='string' && /^[a-f0-9]{32}$/.test(s);
 const privateIPv4=ip=>isIPv4(ip) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -44,6 +45,8 @@ function lanAddress(interfaces){
 
 function createServer({now=Date.now,publicOrigin}={}){
   const rooms=new Map(), catalog=catalogForRooms();
+  const page=html.replace('<html lang="ko">','<html lang="ko" data-live="true">');
+  let offline;
   const clear=()=>{for (const [id,item] of rooms) if (item.expires<=now()) rooms.delete(id);};
   const cleanup=setInterval(clear,60000);
   cleanup.unref();
@@ -77,35 +80,50 @@ function createServer({now=Date.now,publicOrigin}={}){
       } catch {return send(400,{error:'모임 정보를 읽지 못했어요.'});}
       if (!input || !validId(input.user)) return send(400,{error:'참여 정보를 확인해 주세요.'});
       try {
-        const user=input.user;
+        let access=accessFor(input,expectedOrigin,req.headers.cookie);
         let id=input.id;
         if(input.op==='create'){
           clear();
           if (rooms.size>=200) return send(429,{error:'지금은 새 모임을 만들 수 없어요.'});
-          const room=Rooms.create(input.settings,input.member,user,catalog);
+          const room=Rooms.create(input.settings,input.member,access.user,catalog);
           id=randomBytes(16).toString('hex');
           rooms.set(id,{room, expires:now()+86400000});
         }
+        function respond(status,data) {
+          const cookie=replyCookie(access,id,data,now());
+          if(cookie) res.setHeader('Set-Cookie',cookie);
+          send(status,data);
+        }
         const item=validId(id) && rooms.get(id);
-        if(!item || item.expires<=now()) return send(404,{error:'모임이 만료됐거나 서버가 재시작됐어요.'});
+        if(!item || item.expires<=now()) return respond(404,{error:'모임이 만료됐거나 서버가 재시작됐어요.'});
+        access=selectSeat(access,input.user,item.room.people);
+        const {user}=access;
         if(input.op==='close'){
           if(user!==item.room.host) return send(403,{error:'방장만 종료할 수 있어요.'});
           rooms.delete(id);
-          return send(200,{closed:true});
+          return respond(200,{closed:true});
         }
-        if(!['view','create'].includes(input.op)) Rooms.act(item.room,user,input,catalog);
-        return send(200,{id,state:Rooms.view(item.room,user),expires:item.expires});
+        if(input.op==='forget') return respond(200,{forgotten:true});
+        if(!['view','create'].includes(input.op)) Rooms.act(item.room,user,input,catalog,now());
+        const state=Rooms.view(item.room,user);
+        return respond(200,{id,state,expires:item.expires,remembered:!!state.me && (access.restored || access.save)});
       } catch(e) {
         return send(400,{error:e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message});
       }
     }
     if(!['GET','HEAD'].includes(req.method)) {res.writeHead(405).end();return;}
     const file=req.url==='/' ? 'index.html' : req.url.slice(1);
+    if(file==='service-worker.js'){
+      offline??=require('./tools/offline.cjs')(files,page);
+      res.setHeader('Content-Type',types['.js']);
+      res.end(req.method==='HEAD'?undefined:offline);
+      return;
+    }
     if(!files.has(file)) {res.writeHead(404).end();return;}
     res.setHeader('Content-Type',types[path.extname(file)]);
     if (req.method==='HEAD') {res.end();return;}
     if(file==='index.html') {
-      res.end(html.replace('<html lang="ko">','<html lang="ko" data-live="true">'));
+      res.end(page);
       return;
     }
     fs.createReadStream(path.join(__dirname,file)).on('error',()=>res.destroy()).pipe(res);

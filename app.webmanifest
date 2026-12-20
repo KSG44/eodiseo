@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "어디서볼까 · 중간 장소 찾기",
+  "short_name": "어디서볼까",
+  "description": "친구들과 만나기 편한 장소를 찾고 투표와 일정까지 함께 정해요.",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    {"src":"assets/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"assets/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
+  ]
+}

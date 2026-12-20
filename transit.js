@@ -162,17 +162,19 @@ const Transit = ((geo) => {
   }
 
   const sorts=['fast','fair','changes'];
-  function rank(origins, candidates, lookups, region, order) {
+  function rank(origins, candidates, lookups, region, order, limit=3, fits) {
     const results=[];
     for (const place of candidates) {
       if (!geo.within(place,region)) continue;
       const legs=lookups.map(fn=>fn(place));
       const time=summarize(legs);
-      if (time && (order!=='changes' || time.changes!=null)) results.push({...geo.distancesTo(origins,place),legs,time});
+      if (time && (order!=='changes' || time.changes!=null)) {
+        results.push({...geo.distancesTo(origins,place),legs,time,conflict:fits ? !fits(legs) : false});
+      }
     }
-    results.sort(({time:a},{time:b})=>(order==='changes' && a.changes-b.changes) ||
+    results.sort(({time:a,conflict:x},{time:b,conflict:y})=>x-y || (order==='changes' && a.changes-b.changes) ||
       (order==='fair' && a.worst-b.worst) || a.total-b.total || a.worst-b.worst);
-    return results.slice(0,3);
+    return results.slice(0,limit);
   }
   return {dayFor,modes,build,sorts,rank,summarize};
 })(typeof module === 'undefined' ? Meet : require('./meet.js'));
