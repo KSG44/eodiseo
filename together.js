@@ -8,7 +8,10 @@ const Together = (() => {
   const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
   const check=Rooms.check;
   const catalog={};
-  let session, screen, busy=false, snapshot, draftRevision, polling=false;
+  let session, screen, busy=false, snapshot, draftRevision;
+  const firstRefresh=3000;
+  const maxDelay={collect:30000,vote:15000,done:60000};
+  let refreshTimer, pendingView, refreshError, lastSync=0, retryAt=0;
   const seats=new Map();
 
   function userFor(id,type,created) {
@@ -30,6 +33,7 @@ const Together = (() => {
     });
     const data=await response.json();
     if (!response.ok) throw Object.assign(Error(data.error || '모임을 열지 못했어요.'),{status:response.status,id:input.id});
+    lastSync=Date.now();
     return data;
   }
   function report(error) {
@@ -63,8 +67,13 @@ const Together = (() => {
     challenge?.remove();
     challenge=null;
   }
-  dialog.addEventListener('close',()=>{if(!dialog.open) removeChallenge();});
+  dialog.addEventListener('close',()=>{
+    if(dialog.open) return;
+    removeChallenge();
+    clearTimeout(refreshTimer);
+  });
   function display(next,title) {
+    clearTimeout(refreshTimer);
     removeChallenge();
     screen=next;
     hostTitle.textContent=title;
@@ -378,6 +387,7 @@ const Together = (() => {
           badgeState();
           lobby();
         } else if(session.type==='guest') reply({op:'join',member});
+        else if(session.type==='live' && JSON.stringify(member)===JSON.stringify(mine)) lobby();
         else await act({op:'join',member});
       });
     };
@@ -388,6 +398,7 @@ const Together = (() => {
   }
 
   function setState(data) {
+    if(session.state.revision!==data.state.revision) session.delay=firstRefresh;
     session.state=data.state;
     if(snapshot && (data.state.phase!=='collect'||data.state.revision!==draftRevision)) restoreEditor();
   }
@@ -458,7 +469,9 @@ const Together = (() => {
       let winner=0;
       s.choices.forEach((choice,i)=>{
         if(s.counts[i]>s.counts[winner]) winner=i;
-        const row=button('',()=>act({op:'vote',round:s.round,place:choice.place}),'ballot');
+        const row=button('',()=>{
+          if(s.mine!==choice.place) return act({op:'vote',round:s.round,place:choice.place});
+        },'ballot');
         row.style.setProperty('--share',Math.round(s.counts[i]*100/count)+'%');
         row.setAttribute('aria-pressed',String(s.mine===choice.place));
         const text=element('span');
@@ -513,6 +526,10 @@ const Together = (() => {
       }),'text-action'));
     }
     body.append(toolbar);
+    refreshError=null;
+    session.delay??=firstRefresh;
+    if(s.phase==='done') session.delay=maxDelay.done;
+    scheduleRefresh();
   }
   function confirmAction(label,fn) {
     display('confirm','모임 관리');
@@ -614,26 +631,60 @@ const Together = (() => {
     });
   }
 
-  async function poll(force=false) {
-    if(!session || session.type!=='live') return;
-    const current=session;
-    const data=await request({id:current.id,user:current.user,op:'view'});
-    if(current!==session || (!force && (busy || !dialog.open || screen!=='lobby' ||
-      data.state.revision<session.state.revision))) return;
-    if (force || session.state.revision!==data.state.revision) {
-      const top=dialog.scrollTop;
-      setState(data);
-      lobby();
-      dialog.scrollTop=top;
+  function visibleLobby() {
+    return session?.type==='live' && dialog.open && screen==='lobby' && !document.hidden;
+  }
+  function scheduleRefresh(wait=session?.delay) {
+    clearTimeout(refreshTimer);
+    if(visibleLobby() && navigator.onLine!==false) {
+      refreshTimer=setTimeout(()=>busy?scheduleRefresh():poll(),Math.max(wait,retryAt-Date.now()));
     }
   }
-  async function refreshLobby() {
-    if(polling || session?.type!=='live') return;
+  async function poll(force=false) {
+    if(!visibleLobby() || pendingView===session) return;
+    if(Date.now()<retryAt) {
+      if(force) {
+        refreshError='요청이 많아요. 잠시 후 자동으로 다시 확인할게요.';
+        status.textContent=refreshError;
+      }
+      scheduleRefresh();
+      return;
+    }
     const current=session;
-    polling=true;
-    try {await poll();} catch(error) {
-      if(session===current && dialog.open && screen==='lobby' && !busy) report(error);
-    } finally {polling=false;}
+    pendingView=current;
+    clearTimeout(refreshTimer);
+    try {
+      const data=await request({id:current.id,user:current.user,op:'view'});
+      if(session!==current || !visibleLobby() || (!force && busy) ||
+          data.state.revision<current.state.revision) return;
+      if(refreshError && status.textContent===refreshError) status.textContent='';
+      refreshError=null;
+      if(force || current.state.revision!==data.state.revision) {
+        const top=dialog.scrollTop;
+        setState(data);
+        lobby();
+        dialog.scrollTop=top;
+      } else {
+        current.delay=Math.min(current.delay*2,maxDelay[current.state.phase]);
+      }
+    } catch(error) {
+      if(error.status===429) retryAt=Date.now()+60000;
+      if(session===current && visibleLobby() && (force || !busy)) {
+        current.delay=Math.min(current.delay*2,60000);
+        report(error);
+        refreshError=status.textContent;
+      }
+    } finally {
+      if(pendingView===current) pendingView=null;
+      if(session===current) scheduleRefresh();
+    }
+  }
+  function resume() {
+    clearTimeout(refreshTimer);
+    if(!visibleLobby() || navigator.onLine===false) return;
+    const elapsed=Date.now()-lastSync;
+    if(elapsed>=0 && elapsed<firstRefresh) scheduleRefresh(session.delay-elapsed);
+    else void poll();
   }
   function open() {
     if(choosing!==-1) exitPick();
@@ -642,7 +693,7 @@ const Together = (() => {
     if(!session) return profile();
     if(session.type==='guest') return replyView();
     lobby();
-    void refreshLobby();
+    if(navigator.onLine!==false) void poll();
   }
   async function link() {
     const id=location.hash.match(/^#meet=([a-f0-9]{32})$/)?.[1];
@@ -669,9 +720,9 @@ const Together = (() => {
     $('#sendBallot').onclick=sendChoices;
     if(!live) return;
     window.addEventListener('hashchange',()=>run(link));
-    setInterval(()=>{
-      if(dialog.open && screen==='lobby' && !document.hidden && !busy) void refreshLobby();
-    },3000);
+    document.addEventListener('visibilitychange',resume);
+    window.addEventListener('online',resume);
+    window.addEventListener('offline',()=>clearTimeout(refreshTimer));
     if(location.hash) run(link);
   }
   return {start,controls,reviewing:()=>!!snapshot,back:()=>{restoreEditor();lobby();},open:()=>run(open)};

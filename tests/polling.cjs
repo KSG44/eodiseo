@@ -1,0 +1,100 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {once}=require('node:events');
+const {mkdtempSync}=require('node:fs');
+const {tmpdir}=require('node:os');
+const {join}=require('node:path');
+const {chromium}=require('playwright');
+const {createServer,catalogForRooms}=require('../server.cjs');
+
+(async()=>{
+  const home=mkdtempSync(join(tmpdir(),'eodiseo-poll-'));
+  const server=createServer().listen(0,'127.0.0.1');
+  await once(server,'listening');
+  let browser;
+  try{
+    const origin='http://127.0.0.1:'+server.address().port;
+    const place=catalogForRooms().kinds.indexOf('station');
+    const post=async body=>{
+      const res=await fetch(origin+'/api/room',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+      assert.equal(res.status,200);
+      return res.json();
+    };
+    const user='a'.repeat(32);
+    const {id}=await post({op:'create',user,settings:{title:'서울',date:'2027-01-02'},member:{name:'가',place}});
+    browser=await chromium.launch({env:{...process.env,HOME:home,TMPDIR:home,CFFIXED_USER_HOME:home}});
+    const page=await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.clock.install({time:new Date('2026-12-20T00:00:00Z')});
+    await page.goto(origin);
+    await page.waitForSelector('#boot',{state:'hidden'});
+    await page.clock.pauseAt(new Date('2026-12-20T00:01:00Z'));
+    let views=0;
+    const writes=[];
+    page.on('request',r=>{
+      if(r.url()!==origin+'/api/room') return;
+      const {op}=r.postDataJSON();
+      if(op==='view') views++;
+      else writes.push(op);
+    });
+    await page.evaluate(({id,user})=>{
+      sessionStorage.setItem('eodiseo.live.'+id,user);
+      location.hash='meet='+id;
+    },{id,user});
+    await page.waitForSelector('#chooseGroup');
+    const tick=async ms=>{
+      const before=views;
+      await page.clock.fastForward(ms-1);
+      await page.waitForTimeout(25);
+      assert.equal(views,before,'early poll before '+ms+'ms');
+      const response=page.waitForResponse(origin+'/api/room');
+      await page.clock.fastForward(1);
+      await (await response).finished();
+      await page.waitForTimeout(50);
+    };
+    const visibility=hidden=>page.evaluate(hidden=>{
+      Object.defineProperty(document,'hidden',{value:hidden,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },hidden);
+    await visibility(true);
+    await page.clock.fastForward(1000);
+    await visibility(false);
+    await tick(2000);
+    for(const seconds of [6,12,24,30,30]) await tick(seconds*1000);
+    assert.equal(views,7);
+    await page.getByRole('button',{name:'내 정보 수정'}).click();
+    await page.click('#submitMember');
+    await page.waitForSelector('#chooseGroup');
+    assert.deepEqual(writes,[]);
+    const joined=await post({op:'join',id,user:'b'.repeat(32),member:{name:'나',place}});
+    await visibility(true);
+    await page.clock.fastForward(120000);
+    assert.equal(views,7);
+    await visibility(false);
+    await page.waitForSelector('#chooseGroup:enabled');
+    await tick(3000);
+    assert.equal(views,9);
+    const ballot=await post({id,user,op:'ballot',revision:joined.state.revision,choices:[{place}]});
+    await tick(6000);
+    for(const seconds of [3,6,12,15,15]) await tick(seconds*1000);
+    await page.locator('.ballot').click();
+    await page.waitForSelector('.ballot[aria-pressed=true]');
+    await page.locator('.ballot').click();
+    await tick(3000);
+    assert.deepEqual(writes,['vote']);
+    await post({id,user,op:'confirm',revision:ballot.state.revision+1,final:{place,at:720,stops:[]}});
+    await tick(6000);
+    await page.waitForSelector('.confirmed');
+    await tick(60000);
+    await page.route('**/api/room',route=>route.fulfill({status:429,json:{error:'limited'}}),{times:1});
+    await page.getByRole('button',{name:'새로고침'}).click();
+    await page.waitForFunction(()=>document.querySelector('#groupStatus').textContent==='limited');
+    await tick(60000);
+    assert.equal(await page.textContent('#groupStatus'),'');
+    const count=views;
+    await page.evaluate(()=>document.querySelector('#group').close());
+    await page.clock.fastForward(120000);
+    assert.equal(views,count);
+    console.log('PASS idle backoff, change detection, 3s reset, vote, confirmation, 429 recovery, closed dialog');
+  }finally{await browser?.close();server.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
