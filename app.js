@@ -19,6 +19,7 @@ const groups = {}, candidates = {};
 let places, example, saved, byRail, rankForPurpose;
 let purpose = '';
 let regionNames, region = null, plan = null, planStop = null, comparing = false;
+let duel = null;
 let rows = [], category = 'station', order = 'balanced', ranked = [], selected = 0;
 let editing = -1, matches = [], highlighted = -1, choosing = -1, locating = null, toastTimer;
 const editor = $('#editor'), results = $('#results'), panel = $('.panel'), popup = $('#suggestions');
@@ -115,16 +116,18 @@ function refresh(refit = true, keepPlace = null) {
   const flights = new Set(rows.filter(r => r.arrival?.mode === '항공').map(Travel.origin));
   const available = flights.size ? {...candidates, station:[...candidates.station, ...flights]} : candidates;
   if (!ready) ranked = [];
+  else if (duel) ranked = duel.map(place=>Meet.distancesTo(origins,place));
   else if (Transit.sorts.includes(order)) ranked = TimeUI.rank(available[category], limit);
   else if (order === 'rail') ranked = metro;
   else if (order === 'travel') ranked = Travel.rank({rows, candidates:available, category, region, plan, limit, metro:travel ? metro : []});
   else ranked = Meet.rank(origins, available[category], order, region, limit);
-  if (purpose && ranked.length) {
+  if (!duel && purpose && ranked.length) {
     ranked = rankForPurpose(ranked, purpose, order, new Set(rows.filter(r=>r.arrival).map(Travel.origin)),compareReturn?limit:3);
   }
   if (!results.hidden) {
     TimeUI.attach(ranked);
     ranked=Homebound.rank(ranked,rows,TimeUI.date,Planner.lastStop,undefined,Planner.startAt);
+    if(duel) ranked.sort((a,b)=>duel.indexOf(a.place)-duel.indexOf(b.place));
     if(ranked.length>3) {
       const keep=ranked.find(item=>item.place===keepPlace);
       ranked=ranked.slice(0,3);
@@ -168,6 +171,7 @@ function changeRegion(next) {
       delete row.arrival;
     }
   }
+  duel = null;
   region = next;
   if (plan && (!region || !Meet.within(plan, region))) plan = null;
   order = region ? 'travel' : 'balanced';
@@ -350,6 +354,7 @@ function handleSearch(e, i) {
 }
 
 function selectCategory(key) {
+  duel = null;
   category = key;
   for (const option of all('.categories button')) option.setAttribute('aria-pressed', String(option.dataset.key === category));
 }
@@ -373,6 +378,7 @@ function displayCategories() {
 }
 
 function showEditor() {
+  duel = null;
   results.hidden = true;
   editor.hidden = false;
   positionSort();
@@ -384,6 +390,7 @@ function showEditor() {
 }
 
 function showResults() {
+  duel = null;
   closePopup();
   locating = null;
   for (const [i, row] of rows.entries()) {
@@ -488,8 +495,9 @@ function selectResult(index) {
 function drawResults() {
   const metro = !!ranked[0]?.trips;
   const travel = order === 'travel';
-  const timed = Transit.sorts.includes(order);
-  $('#resultTools').hidden = !ranked.length;
+  const timed = !duel && Transit.sorts.includes(order);
+  $('#compareTimes').hidden = !ranked.length;
+  $('#duelOpen').textContent = duel ? '대결 수정' : '장소 대결';
   const returns=ranked[0]?.returns;
   $('#returnOptions').hidden=!ranked.length || (Together.reviewing() && !returns);
   $('#returnOptions').classList.toggle('set',!!returns);
@@ -530,6 +538,10 @@ function drawResults() {
   }
   if(returns?.wantedMinutes) $('#explanation').textContent+=' 함께할 시간 '+TimeUI.duration(returns.wantedMinutes)+' 이상을 우선해요.';
   if(returns?.endAt!=null) $('#explanation').textContent+=' '+TimeUI.clock(returns.endAt)+'에 마칠 수 있는 후보를 우선해요.';
+  if (duel) {
+    $('#explanation').textContent='직접 고른 순서예요. 유형이나 정렬을 바꾸면 자동 추천으로 돌아가요.';
+    $('.footnote').textContent='교통편을 고른 사람은 내린 곳부터 계산해요.';
+  }
   $('#ranked').replaceChildren();
   if (!ranked.length) {
     const empty = element('div', 'empty');
@@ -828,11 +840,12 @@ function bindControls() {
   };
   for (const [key, label] of Object.entries(Purpose.labels)) $('#purpose').add(new Option(label, key));
   $('#purpose').onchange = e => {
+    duel = null;
     purpose = e.target.value;
     closePopup();
     refresh();
   };
-  $('#order').onchange = e => { order = e.target.value; refresh(); };
+  $('#order').onchange = e => { duel = null; order = e.target.value; refresh(); };
   $('#pick').onclick = () => {
     const i = rows.findIndex(r => !r.place);
     if (editor.hidden) showEditor();

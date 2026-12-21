@@ -67,3 +67,8 @@ test('환승 적은순은 지원되는 직통 도보가 있으면 환승 경로�
   assert.equal(direct.mode,'walk');
   assert.equal(direct.transfers,0);
 });
+
+test('하차 직후 다시 전철을 타는 준비 시간까지 포함해 더 빠른 도보를 고른다',()=>{
+  const leg=transit.arriveBy(at('충정로역'),{minute:727,day:'DAY',previous:'DAY',arrival:true})(at('서울역'));
+  assert.deepEqual(leg,{minutes:16,mode:'walk'});
+});

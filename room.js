@@ -72,7 +72,7 @@ const Rooms = (() => {
     }
     return trip;
   }
-  function member(input,catalog,dates) {
+  function member(input,catalog,dates,region) {
     check(!!input);
     const person={name:text(input.name,12),place:placeId(input.place,catalog)};
     if(dates) {
@@ -90,6 +90,7 @@ const Rooms = (() => {
       check(input.windows===undefined);
       Object.assign(person,availability(input));
     }
+    if(input.suggestion!==undefined) person.suggestion=proposal({place:input.suggestion},catalog,region).place;
     return Object.assign(person,transport(input,catalog));
   }
   function proposal(input,catalog,region) {
@@ -160,7 +161,7 @@ const Rooms = (() => {
     }
     const options=config(settings,catalog);
     return {settings:options,host,phase:'collect',revision:1,round:0,
-      people:new Map([[host,member(owner,catalog,options.dates)]]),votes:new Map(),choices:[],final:null};
+      people:new Map([[host,member(owner,catalog,options.dates,options.region)]]),votes:new Map(),choices:[],final:null};
   }
 
   function koreaDay(date,at,now=Date.now()) {
@@ -226,7 +227,7 @@ const Rooms = (() => {
         const mine=room.people.get(user);
         check(room.phase==='collect' || mine,'투표가 시작됐어요. 방장에게 재모집을 요청하세요.');
         check(mine || room.people.size<8,'이미 8명이 모였어요.');
-        const next=member(cmd.member,catalog,dates);
+        const next=member(cmd.member,catalog,dates,room.settings.region);
         if (JSON.stringify(next)===JSON.stringify(mine)) return;
         for (const [id,p] of room.people) check(id===user || p.name!==next.name,'다른 닉네임으로 참여해 주세요.');
         room.people.set(user,next);

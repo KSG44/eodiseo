@@ -83,3 +83,19 @@ test('미확인 합류 경로가 있으면 함께 머물 수 있는 시간과 �
   assert.equal(result.available,null);
   assert.equal(result.slack,null);
 });
+
+test('중간 합류에서 체류 중 도착과 추가 대기를 구분하고 원래 일정을 보존한다',()=>{
+  const m=event();
+  const later=Timeline.calculate(m,40,route,cutoff);
+  const next=Timeline.regroup(m,40,later,route,cutoff);
+  assert.deepEqual(next,{place:food,meet:1055,hold:0,minutes:20,finish:1190,slack:-15,saved:40});
+  const wait=Timeline.calculate(m,90,route,null);
+  const split=Timeline.regroup(m,90,wait,(from,to)=>from===place?null:route(),null);
+  assert.equal(split.hold,30);
+  assert.equal(split.saved,60);
+  m.stops.pop();
+  assert.equal(Timeline.regroup(m,60,Timeline.calculate(m,60,route,null),route,null),null);
+  assert.equal(m.stays.get(2),60);
+  m.rides.clear();
+  assert.equal(Timeline.regroup(m,90,wait,()=>null,null),null);
+});

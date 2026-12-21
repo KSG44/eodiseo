@@ -80,6 +80,62 @@ const Timeline=((spots)=>{
     }
   }
 
+  function regroup(model,delay,waiting,route=travel,returns) {
+    if(!model.stops.length || !delay || waiting.finish==null) return null;
+    const base=calculate(model,0,route,returns);
+    if(base.finish==null) return null;
+    const from=base.rows[0].place;
+    const ready=model.at+delay;
+    let best=null;
+    for(const row of base.rows.slice(1)) {
+      const {place,arrive,leave}=row;
+      const manual=model.rides?.get(segment(from,place));
+      const minutes=manual??route(from,place,ready,model.when)?.minutes;
+      if(minutes==null) continue;
+      const meet=Math.max(arrive,ready+minutes);
+      const hold=Math.max(0,meet-leave);
+      if(hold>=delay) continue;
+      let plan=base;
+      if(hold) {
+        const stays=new Map(model.stays);
+        stays.set(place.id,row.stay+hold);
+        plan=calculate({...model,stays},0,route,returns);
+      }
+      if(plan.finish==null || meet>=plan.finish || plan.finish>=waiting.finish) continue;
+      if(!best || plan.finish<best.finish) best={place,meet,hold,minutes,finish:plan.finish,
+        slack:plan.slack,saved:waiting.finish-plan.finish};
+      if(!hold) break;
+    }
+    return best;
+  }
+
+  function joinPanel(m,delay,waiting) {
+    const route=regroup(m,delay,waiting);
+    if(!route) return UI.hint('확인된 경로로는 따로 합류해도 일찍 마치기 어려워요. 이동 시간을 확인해 주세요.');
+    const {place,meet,hold,minutes,finish,slack,saved}=route;
+    const box=element('div','join-next');
+    const at=clock(meet);
+    const line=element('strong','',place.name+'에서 '+at+' 합류');
+    box.append(line,UI.hint('기다렸다 출발 · 대기 '+delay+'분 · '+clock(waiting.finish)+' 종료'),
+      UI.hint('먼저 이동 · 추가 대기 '+hold+'분 · '+clock(finish)+' 종료'),
+      element('b','',saved+'분 일찍 마쳐요'+(slack==null?'':slack<0?' · 귀가까지 '+(-slack)+'분 부족':' · 귀가 여유 '+slack+'분')),
+      UI.hint('늦는 친구가 '+clock(m.at+delay)+'에 원래 만남 지점에서 바로 이동하는 경우예요. 이동은 약 '+minutes+'분이고 앞 일정은 건너뛰어요.'));
+    const message='먼저 이동할게요. '+at+'에 '+place.name+'에서 만나요.\n'+urlOf(place);
+    const copy=UI.button('합류 안내 복사',async()=>{
+      try {await navigator.clipboard.writeText(message);copy.textContent='복사했어요';}
+      catch {
+        const field=element('textarea');
+        field.readOnly=true;field.value=message;field.setAttribute('aria-label','합류 안내');
+        copy.replaceWith(field);field.focus();field.select();
+      }
+    },'outline');
+    const link=element('a','outline','길찾기');
+    link.href=spots.directions(place);
+    link.target='_blank';link.rel='noreferrer';
+    box.append(UI.pair(link,copy));
+    return box;
+  }
+
   function preview(model,delay=0) {
     const result=calculate(model,delay);
     const box=element('section','pace-preview');
@@ -96,6 +152,7 @@ const Timeline=((spots)=>{
       if(details.length) item.append(element('small','',details.join(' · ')));
       box.append(item);
     });
+    if(delay && model.stops.length && model.canSplit) box.append(joinPanel(model,delay,result));
     return box;
   }
 
@@ -183,6 +240,6 @@ const Timeline=((spots)=>{
     model.onTimingChange=()=>{if(summary.isConnected) draw();};
     draw();
   }
-  return {segment,calculate,reductions,preview,editor};
+  return {segment,calculate,reductions,regroup,preview,editor};
 })(typeof module==='undefined'?Rendezvous:require('./rendezvous.js'));
 if(typeof module!=='undefined') module.exports=Timeline;

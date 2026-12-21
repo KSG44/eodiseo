@@ -155,7 +155,7 @@ const Together = (() => {
     if(!session.packet) return session.state.phase==='vote'?guestVote():profile();
     display('reply','방장에게 응답 보내기');
     const join=session.packet.op==='join';
-    body.append(hint(join ? '출발지와 가능 시간, 입력한 교통편이 담겨 있어요. 방장에게만 개인 메시지로 보내고, 이 탭에서 투표 코드를 열어 주세요.' :
+    body.append(hint(join ? '출발지, 가능 시간, 입력한 교통편과 장소 제안이 담겨 있어요. 방장에게만 개인 메시지로 보내고, 이 탭에서 투표 코드를 열어 주세요.' :
       '방장에게 이 코드를 보내면 한 표가 반영돼요.'),
       outgoing(pack(session.packet),'응답 코드 복사'),
       pair(button(join?'내 정보 수정':'다시 투표',join?profile:guestVote,'outline'),button('다음 코드 열기',openCode)),
@@ -365,6 +365,15 @@ const Together = (() => {
     return remember;
   }
 
+  function suggestionPlaces(region) {
+    return [...candidates.station,...groups.airport,...groups.cafe,...groups.food,...groups.park].filter(p=>Meet.within(p,region));
+  }
+  function suggestions() {
+    if(!snapshot) return [];
+    return session.state.members.filter(m=>Number.isInteger(m.suggestion))
+      .map(m=>({name:m.name,place:places[m.suggestion]}));
+  }
+
   function profile({preset}={}) {
     const state=session?.state;
     const mine=state?.me||session?.packet?.member||preset?.mine;
@@ -394,13 +403,20 @@ const Together = (() => {
     const nick=input('memberName','text',mine?.name||'',12);
     nick.placeholder='닉네임';
     const origin=searchBox('내 출발지',()=>places,places[mine?.place],()=>[...new Set([...Library.favorites(),...rows.map(r=>r.place).filter(p=>p?.id!=null)])]);
+    const scope=()=>state?state.region:area.value;
+    let options;
+    const suggestion=searchBox('만나고 싶은 곳 · 선택',()=>options??=suggestionPlaces(scope()),places[mine?.suggestion]);
+    suggestion.wrap.className='suggestion-input';
+    const query=suggestion.wrap.querySelector('input');
+    query.id='memberSuggestion';
+    query.placeholder='역, 카페, 음식점, 공원 등 한 곳 제안';
+    area.onchange=()=>{options=null;};
     function tickets(source,index) {
       const mode=element('select');
       mode.id=index?'dayMode'+index:'memberMode';
       for (const name of ['',...Rooms.modes]) mode.add(new Option(name || '직접 이동',name));
       mode.value=source?.mode||'';
       const arrivalWrap=element('div');
-      const scope=()=>state?state.region:area.value;
       let arrival;
       function configure(initial) {
         arrivalWrap.replaceChildren();
@@ -427,7 +443,8 @@ const Together = (() => {
     const availability=DateOptions.editor({date,holiday,common,tickets,state,mine});
     if(creating) form.append(availability.options);
     form.append(pair(field('내 이름',nick),field('기본 교통편',common.mode)),origin.wrap,common.arrivalWrap,
-      common.home,availability.times,hint('시간은 선택 사항이에요. 출발지와 가능 시간, 귀가편을 포함한 교통편은 본인과 방장만 볼 수 있어요.'));
+      common.home,availability.times,suggestion.wrap,
+      hint('가능 시간은 선택 사항이에요. 출발지, 시간, 교통편과 제안은 본인과 방장만 볼 수 있어요. 투표에 올린 장소는 모두에게 보여요.'));
     const useCode=input('useCode','checkbox');
     useCode.checked=!live || creating && !navigator.onLine;
     if(creating) {
@@ -449,7 +466,9 @@ const Together = (() => {
         check(origin.place(),'검색 결과에서 내 출발지를 골라주세요.');
         const settings=state || Rooms.config({title:title.value,date:date.value,region:area.value||null,
           holiday:holiday.checked,dates:availability.dates()},catalog);
-        const member=Rooms.member({name:nick.value,place:origin.place().id,...common.read(),...availability.read()},catalog,settings.dates);
+        check(!query.value.trim() || suggestion.place(),'제안할 장소를 검색 결과에서 고르거나 입력란을 비워 주세요.');
+        const member=Rooms.member({name:nick.value,place:origin.place().id,suggestion:suggestion.place()?.id,
+          ...common.read(),...availability.read()},catalog,settings.dates,settings.region);
         if(creating){
           const user=nonce();
           if(useCode.checked){
@@ -594,7 +613,8 @@ const Together = (() => {
     const at=TimeUI.clock(m.at+delay);
     box.append(element('h3','',delay+'분 늦게 모이면 · '+at+' 시작'),
       hint('가장 늦게 오는 친구를 기다릴 때의 예상이에요. 확정 시각은 '+TimeUI.clock(m.at)+' 그대로예요.'));
-    if(s.final.timing || m.stops.length || count) box.append(Timeline.preview({...m,people},delay));
+    const canSplit=s.members.some(p=>p.journey?.step!=='late');
+    if(s.final.timing || m.stops.length || count) box.append(Timeline.preview({...m,people,canSplit},delay));
     box.append(hint(count?'귀가편 '+count+'명 반영 · 방장에게만 표시돼요.':'귀가편이 없어 마감까지의 여유는 알 수 없어요.'));
     body.append(box);
   }
@@ -620,7 +640,8 @@ const Together = (() => {
       if(s.final.stops.length) summary.append(hint([p.id,...s.final.stops].map(id=>places[id].name).join(' → ')));
       body.append(summary,button('약속 카드 열기',()=>{
         dialog.close();
-        Planner.final(s,session.ownTrip);
+        session.ledger=Settlement.forMembers(session.ledger,s.members);
+        Planner.final(s,session.ownTrip,session.ledger);
       },'primary wide'));
       if(dayRoom && !s.me) body.append(hint(s.date===TimeUI.today()?'이미 8명이 모였어요.':'참여할 수 있는 날짜가 지났어요.'));
       if(session.type==='live' && session.expires<=Date.parse(s.date+'T00:00:00+09:00')+s.final.at*60000) {
@@ -705,6 +726,7 @@ const Together = (() => {
           line.append(element('small','',places[mine.place].name+(slot?.mode?' · '+route(slot):'')+
             (slot?.ready==null?'':' · '+TimeUI.clock(slot.ready))+(slot?.until!=null?' ~ '+TimeUI.clock(slot.until):'')));
         }
+        if(s.phase==='collect' && mine.suggestion!=null) line.append(element('small','','제안 · '+places[mine.suggestion].name));
       }
       list.append(line);
     });
@@ -714,6 +736,7 @@ const Together = (() => {
       const choose=button(count>=2?label:'한 명 더 참여하면 시작할 수 있어요',review,'primary wide');
       choose.disabled=count<2;
       choose.id='chooseGroup';
+      if(s.members.some(m=>m.suggestion!=null)) body.append(hint('‘'+label+'’를 누른 뒤 ‘장소 대결’에서 제안한 곳을 비교해 보세요.'));
       body.append(choose);
     }
     if(s.host && (s.phase!=='done' || dayRoom && s.date===TimeUI.today())) exchange();
@@ -823,8 +846,8 @@ const Together = (() => {
     const day=$('#reviewDate');
     day.hidden=!snapshot || !session.state.dates;
     if(!day.hidden) day.textContent=TimeUI.date.value+' · 날짜 다시 선택';
-    $('#sendBallot').hidden=!snapshot;
-    $('#openPlanner').hidden=!!snapshot;
+    $('#sendBallot').hidden=!snapshot || !ranked.length;
+    $('#openPlanner').hidden=!!snapshot || !ranked.length;
     $('#scopeLabel').disabled=!!snapshot;
     if(snapshot) $('#pick').disabled=true;
     if (snapshot) $('#edit span').textContent='모임으로';
@@ -992,5 +1015,5 @@ const Together = (() => {
     window.addEventListener('offline',()=>clearTimeout(refreshTimer));
     if(location.hash) run(link);
   }
-  return {start,today,controls,searchBox,active:()=>!!session,again:preset=>{if(!session) profile({preset});},reviewing:()=>!!snapshot,back:()=>{restoreEditor();lobby();},open:()=>run(open)};
+  return {start,today,controls,searchBox,suggestionPlaces,suggestions,active:()=>!!session,again:preset=>{if(!session) profile({preset});},reviewing:()=>!!snapshot,back:()=>{restoreEditor();lobby();},open:()=>run(open)};
 })();

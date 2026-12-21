@@ -156,7 +156,8 @@ const Transit = ((geo) => {
       };
     }
     let inbound;
-    function arriveBy(dest,{minute,day,previous}) {
+    function arriveBy(dest,{minute,day,previous,arrival=false}) {
+      const gate=arrival ? transfer : 0;
       if(!inbound){
         inbound=stations.map(()=>[]);
         edges.forEach((list,id)=>list.forEach(e=>inbound[e.to].push({...e,to:id})));
@@ -189,9 +190,9 @@ const Transit = ((geo) => {
         let leg;
         if(trip.scheduled && latest[end.id]!=null) {
           if(latest[start.id]==null) return foot;
-          leg={minutes:minute-Math.floor((latest[start.id]-start.walk)/60),mode:'schedule'};
+          leg={minutes:minute-Math.floor((latest[start.id]-start.walk-gate)/60),mode:'schedule'};
         } else {
-          leg={minutes:Math.ceil((trip.sec+start.walk+end.walk)/60),mode:trip.mode};
+          leg={minutes:Math.ceil((trip.sec+start.walk+end.walk+gate)/60),mode:trip.mode};
         }
         return foot && foot.minutes<=leg.minutes ? foot : leg;
       };

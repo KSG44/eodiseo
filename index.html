@@ -28,6 +28,9 @@
   <script defer src="install.js"></script>
   <script defer src="card.js"></script>
   <script defer src="homebound.js"></script>
+  <script defer src="departure.js"></script>
+  <script defer src="course.js"></script>
+  <script defer src="settlement.js"></script>
   <script defer src="planner.js"></script>
   <script defer src="dates.js"></script>
   <script defer src="together.js"></script>
@@ -166,6 +169,7 @@
         <p id="explanation"></p>
         <div id="resultTools">
           <button id="compareTimes" aria-haspopup="dialog"><svg class="icon"><use href="#i-clock"/></svg>이동 시간 비교</button>
+          <button id="duelOpen" aria-haspopup="dialog">장소 대결</button>
           <button id="openPlanner" class="primary" aria-haspopup="dialog"><svg class="icon"><use href="#i-calendar"/></svg>약속 만들기</button>
           <button id="sendBallot" class="primary" hidden><svg class="icon"><use href="#i-friends"/></svg>투표 시작</button>
         </div>
@@ -215,7 +219,14 @@
   <dialog id="timing" class="workshop" aria-labelledby="timingTitle">
     <div class="dialog-top"><h2 id="timingTitle">이동 시간 비교</h2><button aria-label="닫기" class="close square"><svg class="icon"><use href="#i-cross"/></svg></button></div>
     <p class="hint" id="timingHint">출발지나 교통편에서 내린 곳부터 계산해요. 시간을 눌러 경로를 확인하거나 직접 바꿔 보세요.</p>
+    <div id="duelOptions" hidden></div>
     <div id="matrix"></div>
+    <section id="duelSummary" aria-live="polite"></section>
+    <details id="fairness" class="method">
+      <summary>이동 공평성 · 누구에게 더 가까울까요?</summary>
+      <label class="group-field"><span>지난번에 멀리 온 친구 배려하기</span><select id="consider"></select></label>
+      <div id="burden" aria-live="polite"></div>
+    </details>
     <div id="durationEdit" hidden></div>
     <div class="timing-date">
       <span id="timingDate"></span>
@@ -226,6 +237,7 @@
       <p>출발 시각을 정하지 않았거나 환승 적은순이면 대표 구간 시간으로 계산해요. 공항철도 일반열차는 구간별 대표 시간, 그 밖의 전철은 역간 직선거리 1km당 90초와 구간당 45초로 추정해요. 정차는 30초, 환승과 기차 하차 후 전철 승차 준비는 각각 5분으로 잡아요.</p>
       <p>도보는 직선거리의 1.25배를 시속 4.5km로 걸을 때의 추정치예요. 실시간 운행과 시내버스·자동차 경로는 반영하지 않아요. 지도에서 확인한 시간을 직접 입력할 수 있어요.</p>
     </details>
+    <button id="duelBallot" class="primary wide" hidden>이 후보들로 투표하기</button>
     <button id="viewTimed" class="primary wide"></button>
   </dialog>
 
@@ -265,10 +277,12 @@
       <li><b>누가 얼마나 멀리 오나요?</b><p>거리 균형순은 가장 멀리 오는 사람의 직선거리를 줄여요. 평균 거리순은 평균을 100m 단위로 비교하고, 같으면 가장 먼 거리가 짧은 곳을 먼저 보여줘요.</p></li>
       <li><b>지하철로 만날 땐 어떻게 하나요?</b><p>모두 같은 전철망의 지원 역을 선택하면 지하철 기준을 켤 수 있어요. 노선도상 정거장 수에 환승 한 번당 3을 더해, 가장 부담이 큰 사람의 합계가 작은 역부터 추천해요. 급행과 운행 시간은 반영하지 않아요.</p></li>
       <li><b>이동 시간을 비교해 보세요.</b><p>총 이동 시간순, 최장 시간 짧은순, 환승 적은순으로 비교할 수 있어요. 이동 시간 비교에서 각 칸을 누르면 경로를 보고 직접 확인한 분으로 바꿀 수 있어요. 구간 기준과 거리 추정은 실제 탑승 시각과 차이가 있어요.</p></li>
-      <li><b>친구들과 함께 결정할 수 있어요.</b><p>친구 초대에서 방장이 모임을 만들고 링크나 초대 코드를 보내세요. 친구마다 출발지와 시간을 넣으면 방장이 후보를 고르고 한 사람당 한 곳에 투표해요. 코드로 참여할 땐 이 탭에서 투표 코드를 열고 응답 코드를 방장에게만 보내세요.</p></li>
+      <li><b>원하는 곳을 직접 비교해 보세요.</b><p>‘장소 대결’에서 최대 세 곳을 고르고 ‘이동 공평성’을 열면 누가 몇 분을 아끼는지 보여요. 지난번에 멀리 온 친구를 선택하면 그 친구에게 더 가까운 곳을 추천해요.</p></li>
+      <li><b>친구들과 함께 결정할 수 있어요.</b><p>친구 초대에서 방장이 모임을 만들고 링크나 초대 코드를 보내세요. 친구마다 출발지와 시간, 만나고 싶은 곳을 적어요. 방장이 장소 대결에서 후보를 고르면 한 사람당 한 곳에 투표해요. 코드로 참여할 땐 이 탭에서 투표 코드를 열고 응답 코드를 방장에게만 보내세요.</p></li>
       <li><b>여러 날짜 중에 고를 수 있어요.</b><p>최대 세 날짜까지 제안할 수 있어요. 표가 다른 날만 ‘이날만 교통편 변경’을 켜고 가능한 날짜와 시간을 한 번에 보내세요. 방장이 이동 시간까지 비교해 하루를 고르면 장소 투표가 시작돼요.</p></li>
       <li><b>약속 당일에 다시 들어오세요.</b><p>개인 기기에서 ‘이 브라우저에서 다시 참여하기’를 선택하면 같은 브라우저로 링크를 다시 열 수 있어요. 모임이 만료되기 전까지 약속 당일에 이동 상태나 늦는 시간을 직접 알릴 수 있어요. 실시간 위치는 공유하지 않아요.</p></li>
-      <li><b>링크가 약속 전에 만료되나요?</b><p>미리 내 보관함에 약속을 저장하세요. 당일 첫 화면에서 오늘의 약속을 누르고 ‘오늘 모임 열기’를 선택하세요. 새 링크에선 닉네임만으로 참여해요. 늦는 친구가 있으면 방장이 예상 일정을 확인할 수 있어요. 확정 시각은 그대로예요.</p></li>
+      <li><b>링크가 약속 전에 만료되나요?</b><p>미리 내 보관함에 약속을 저장하세요. 당일 첫 화면에서 오늘의 약속을 누르고 ‘오늘 모임 열기’를 선택하세요. 새 링크에선 닉네임만으로 참여해요. 늦는 친구가 있으면 방장이 기다릴 때와 다음 장소에서 합류할 때를 비교할 수 있어요. 확정 시각은 그대로예요.</p></li>
+      <li><b>자동 코스와 개인 일정을 활용해 보세요.</b><p>‘주변과 일정’에서 모임 목적과 시간을 고르면 기존 일정 뒤에 추가할 코스를 미리 볼 수 있어요. 약속 카드 아래에서 내 출발 일정을 받거나 비용을 정산하세요. 정산 내역은 새로고침하면 사라져요.</p></li>
       <li><b>약속 만들기에서 시간을 정하세요.</b><p>출발 가능 시각이나 표에 적힌 도착 시각을 적으면 가장 늦게 도착하는 사람에 맞춰 추천해요. ‘주변과 일정’에서 만날 지점을 설명하거나 반경 2km 안에 핀을 찍으세요. 방문할 곳을 최대 6곳까지 추가하고 체류 시간을 입력하면 도착과 출발, 줄일 시간을 알려드려요.</p></li>
       <li><b>돌아가는 기차가 있나요?</b><p>추천 장소 위의 ‘귀가 시간’에 역과 열차 출발 시각, 탑승 여유를 입력하세요. 마지막 장소에서 언제 떠나야 하는지 알려드려요. 원하는 시간을 ‘함께할 시간’에 분 단위로 넣어 보세요. 마지막 사람이 합류한 뒤 가장 먼저 떠날 때까지 충분한 곳을 먼저 보여 줘요. 시간표와 실제 운행은 다를 수 있어요.</p></li>
       <li><b>어떤 모임인가요?</b><p>약속 목적을 고르면 이동 조건이 좋은 후보 주변 1km에서 관련 장소를 찾아요. 집결 안내에서 만날 지점과 길찾기, 근처 카페를 확인하세요.</p></li>

@@ -92,7 +92,11 @@ const Itinerary=((geo)=>{
     const returns=element('div','return-plan');
     const summary=element('div','pace-total');
     summary.setAttribute('role','status');
-    body.append(timeline,summary,info,controls,notice,returns,surroundings,make);
+    const course=Course.editor(model,update);
+    timeline.addEventListener('input',course.clear);
+    timeline.addEventListener('click',e=>{if(e.target.closest('button')) course.clear();});
+    summary.addEventListener('click',course.clear);
+    body.append(course.box,timeline,summary,info,controls,notice,returns,surroundings,make);
     function addStop(p,query) {
       if(model.stops.includes(p) || model.stops.length>=maxStops) return;
       model.stops.push(p);
@@ -153,6 +157,8 @@ const Itinerary=((geo)=>{
     function update(text='') {
       const stops=model.stops;
       place=Rendezvous.start(model);
+      course.clear();
+      course.box.hidden=stops.length>=maxStops;
       make.disabled=!model.ok;
       arrival.hidden=!place.pinKey && model.ok;
       arrival.classList.toggle('return-warning',!model.ok);
@@ -184,6 +190,8 @@ const Itinerary=((geo)=>{
       });
       if(text && model.people.some(p=>p.returnTrip)) model.onReturnChange?.();
       Timeline.editor(model,timeline,summary);
+      const redraw=model.onTimingChange;
+      model.onTimingChange=()=>{course.clear();redraw();};
       Homebound.planner(model,returns);
       quick.disabled=stops.length<2;
       info.textContent=stops.length ? '추가한 일정 '+stops.length+'/6 · 직선 합계 '+geo.describeDistance(length(place,stops)) :
@@ -195,6 +203,6 @@ const Itinerary=((geo)=>{
     }
     update();
   }
-  return {render,nearby,shortest,length,link};
+  return {render,nearby,shortest,length,link,maxStops};
 })(typeof module==='undefined'?Meet:require('./meet.js'));
 if(typeof module!=='undefined') module.exports=Itinerary;

@@ -1,7 +1,7 @@
 'use strict';
 
 const TimeUI = (() => {
-  let graph, target;
+  let graph, target, contest;
   const today = () => new Date(Date.now()+9*3600000).toISOString().slice(0,10);
   const date = {value:today(), holiday:false};
   const clock = minute => (minute>=1440 ? '다음 날 ' : '') +
@@ -19,14 +19,14 @@ const TimeUI = (() => {
     };
   }
 
-  function arriveBy(station,minute,when) {
-    return graph.arriveBy(station,{minute,day:when.holiday?'END':Transit.dayFor(when.value),
+  function arriveBy(station,minute,when,arrival=false) {
+    return graph.arriveBy(station,{minute,arrival,day:when.holiday?'END':Transit.dayFor(when.value),
       previous:Transit.dayFor(when.value,-1)});
   }
 
   function attach(list) {
     if (!list.length || list[0].legs) return;
-    const routes=rows.map(row=>lookup(row));
+    const routes=rows.map(row=>lookup(row,!!duel && order==='changes'));
     for (const item of list) {
       const dest=Planner.destination(item.place);
       item.legs=routes.map(route=>route(dest));
@@ -105,7 +105,98 @@ const TimeUI = (() => {
     input.select();
   }
 
+  function changePlaces(next,keep) {
+    duel=next;
+    refresh(true,keep);
+    target=ranked[selected];
+    draw();
+    $('#timingHint').textContent=next?'장소를 눌러 바꾸고 이동 시간을 눌러 수정하세요.':'자동 추천으로 돌아왔어요.';
+  }
+
+  function pickOpponent(index) {
+    const current=ranked[index]?.place;
+    const available=Together.suggestionPlaces(region).filter(p=>!ranked.some(c=>c.place===p));
+    const quick=[...new Set([...Together.suggestions().map(s=>s.place),...Library.favorites(),...Travel.firstStops(groups,region||'서울')])]
+      .filter(p=>available.includes(p)).slice(0,9);
+    chooseTripPart({
+      title:current?'대결 장소 변경':'대결 장소 추가',
+      hint:(region?region+' 안에서 ':'')+'이미 대결 중인 곳은 제외했어요.',
+      current:ranked.length>1?current:null,reset:'이 후보 빼기',
+      options:()=>({label:'바로 선택',placeholder:'역, 카페, 음식점, 공원 검색',quick,
+        empty:'검색해서 후보를 골라 주세요.',search:q=>Meet.search(available,q)}),
+      apply:place=>{
+        const next=ranked.map(c=>c.place);
+        next.splice(index,1,...(place?[place]:[]));
+        changePlaces(next,place||next[0]);
+      }
+    });
+  }
+
+  function drawContest() {
+    const box=$('#duelOptions');
+    box.hidden=!contest;
+    box.replaceChildren();
+    $('#duelBallot').hidden=!contest || !target || !Together.reviewing();
+    $('#timingTitle').textContent=contest?'장소 대결':'이동 시간 비교';
+    if(!contest) return;
+    const proposed=Together.suggestions();
+    const names=place=>proposed.filter(s=>s.place===place).map(s=>s.name).join(' · ');
+    const options=element('div','duel-grid');
+    for(let i=0;i<3;i++){
+      const p=ranked[i]?.place;
+      const b=UI.button(p?p.name:'+ 장소 추가',()=>pickOpponent(i),'duel-pick');
+      b.setAttribute('aria-label',(i+1)+'번 '+(p?p.name+' 변경':'장소 추가'));
+      b.disabled=i>ranked.length;
+      if(p) b.append(element('small','',names(p)?names(p)+' 제안':'변경 ›'));
+      options.append(b);
+    }
+    box.append(options);
+    const desired=[...new Set(proposed.map(s=>s.place))];
+    if(desired.length){
+      box.append(UI.hint('친구 제안 · '+desired.map(p=>names(p)+' → '+p.name).join(', ')),
+        UI.button(desired.length>3?'앞의 3곳으로 비교':'제안한 곳으로 비교',()=>changePlaces(desired.slice(0,3),desired[0]),'text-action'));
+    }
+    if(duel) box.append(UI.button('자동 추천 복원',()=>changePlaces(null),'text-action'));
+  }
+
+  function drawFairness() {
+    const detail=$('#fairness'), report=$('#burden'), result=$('#duelSummary');
+    detail.hidden=!target;
+    report.replaceChildren();
+    result.replaceChildren();
+    if(!target) return;
+    const focus=Number($('#consider').value);
+    const {best,total,gap,deltas}=Schedule.compare(rows,ranked,target,focus,Planner.startAt());
+    if((contest || focus>=0) && ranked.length>1) {
+      const title=best?best.place.name+' 추천 · '+(focus<0?'최장 '+best.time.worst:person(focus)+' '+best.legs[focus].minutes)+'분':'이동 시간과 합류 시각을 확인하세요.';
+      const basis=focus<0?'최장 이동 시간이 짧은 곳':person(focus)+'의 이동 시간이 짧은 곳';
+      result.append(element('strong','',title),UI.hint('이동 시간과 합류 조건을 확인한 '+total+'곳 중 '+basis+'을 우선해요.'));
+      if(best && best!==target) result.append(UI.button('추천 선택',()=>{target=best;draw();},'text-action'));
+    }
+    if(gap==null) {
+      report.append(UI.hint('모르는 구간의 이동 시간을 표에 입력하면 차이를 계산해요.'));
+      return;
+    }
+    const who=target.legs.flatMap((leg,i)=>leg.minutes===target.time.worst?[person(i)]:[]);
+    report.append(element('strong','',target.place.name+' · 최장과 최단 차이 '+gap+'분'));
+    if(gap>=20) report.append(element('p','return-warning',who.join(', ')+'의 이동 부담이 커요. 최장 '+target.time.worst+'분이에요.'));
+    report.append(UI.hint('선택한 곳을 기준으로 각자 줄거나 늘어나는 시간이에요. 교통편이 있으면 내린 곳부터 비교해요.'));
+    for(const {item,diff} of deltas) {
+      const block=element('div','impact');
+      block.append(element('b','',item.place.name+'으로 변경 시'));
+      if(!diff) block.append(UI.hint('이동 시간 확인 필요'));
+      else diff.forEach((delta,i)=>{
+        const line=element('div');
+        line.append(element('span','',person(i)),element('span',delta>0?'return-warning':'',delta>0?delta+'분 더 걸림':delta<0?-delta+'분 절약':'같음'));
+        block.append(line);
+      });
+      report.append(block);
+    }
+  }
+
   function draw() {
+    drawContest();
+    drawFairness();
     const matrix=$('#matrix');
     matrix.replaceChildren();
     $('#durationEdit').hidden=true;
@@ -179,9 +270,16 @@ const TimeUI = (() => {
     matrix.append(table);
   }
 
-  function open() {
+  function open(battle=false) {
+    contest=battle;
+    $('#fairness').open=false;
+    const select=$('#consider');
+    select.replaceChildren(new Option('모두의 최장 시간 우선','-1'));
+    rows.forEach((row,i)=>select.add(new Option(person(i)+' · '+row.place.name,String(i))));
+    select.onchange=drawFairness;
     target=ranked[selected];
     $('#timingHint').textContent='열 제목을 누르면 후보를 선택해요. 각 시간을 눌러 경로를 확인하거나 분 단위로 수정하세요.';
+    if(contest) $('#timingHint').textContent='최대 세 곳을 비교해요. 위쪽 장소를 누르면 후보를 바꿀 수 있어요.';
     draw();
     $('#timing').showModal();
     $('#timing').scrollTop=0;
@@ -189,7 +287,12 @@ const TimeUI = (() => {
 
   function start(stations,lines,days) {
     graph=Transit.build(stations,lines,typicalSeconds,days);
-    $('#compareTimes').onclick=open;
+    $('#compareTimes').onclick=()=>open();
+    $('#duelOpen').onclick=()=>open(true);
+    $('#duelBallot').onclick=()=>{
+      $('#timing').close();
+      $('#sendBallot').click();
+    };
     $('#planTimes').onclick=()=>{
       $('#timing').close();
       selectResult(ranked.indexOf(target));

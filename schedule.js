@@ -40,6 +40,17 @@ const Schedule=(()=>{
     const shortfall=wantedMinutes==null?null:Math.max(0,wantedMinutes-minutes);
     return {...basis,start,end,minutes,shortfall,status:shortfall?'short':'ok'};
   }
-  return {suggest,window};
+  function compare(people,items,selected,focus=-1,at=null) {
+    const options=items.filter(c=>c.time && suggest(people,c.legs,at).valid &&
+      !['unknown','conflict'].includes(c.returns?.window?.status));
+    const cost=item=>focus<0 ? item.time.worst : item.legs[focus].minutes;
+    options.sort((a,b)=>cost(a)-cost(b) || a.time.worst-b.time.worst || a.time.total-b.time.total);
+    const gap=selected.time ? selected.time.worst-Math.min(...selected.legs.map(t=>t.minutes)) : null;
+    const deltas=items.filter(item=>item!==selected).map(item=>({
+      item,diff:item.time && selected.time ? item.legs.map((leg,i)=>leg.minutes-selected.legs[i].minutes) : null
+    }));
+    return {best:options[0],total:options.length,gap,deltas};
+  }
+  return {suggest,window,compare};
 })();
 if(typeof module!=='undefined') module.exports=Schedule;
