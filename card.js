@@ -1,9 +1,6 @@
 'use strict';
 
 const AppointmentCard=(()=>{
-  const purple='#6344ed';
-  const ink='#22213b';
-  const secondary='#656481';
   function dateLabel(value) {
     const day=new Date(value+'T12:00:00Z');
     return day.getUTCFullYear()+'년 '+(day.getUTCMonth()+1)+'월 '+day.getUTCDate()+'일 ('+'일월화수목금토'[day.getUTCDay()]+')';
@@ -40,6 +37,10 @@ const AppointmentCard=(()=>{
   }
 
   function paint(canvas,{title,place,point,when,at,count,stops}) {
+    const theme=getComputedStyle(document.documentElement);
+    const color=name=>theme.getPropertyValue(name).trim();
+    const brand=color('--brand'), ink=color('--ink'), secondary=color('--muted');
+    const gold=color('--gold'), tint=color('--tint');
     canvas.width=1080;
     const ctx=canvas.getContext('2d');
     const font=(size,weight)=>{ctx.font=weight+' '+size+'px Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif';};
@@ -98,52 +99,52 @@ const AppointmentCard=(()=>{
       ctx.restore();
     };
     const bg=ctx.createLinearGradient(0,0,1080,height);
-    bg.addColorStop(0,'#e8e4ff');bg.addColorStop(.65,'#d9d1ff');bg.addColorStop(1,'#bdb3fe');
+    bg.addColorStop(0,'#f1f7eb');bg.addColorStop(.65,'#dfe7e2');bg.addColorStop(1,'#bacabf');
     ctx.fillStyle=bg;ctx.fillRect(0,0,1080,height);
-    ctx.shadowBlur=40;ctx.shadowOffsetY=17;ctx.shadowColor='#44209f2b';
+    ctx.shadowBlur=40;ctx.shadowOffsetY=17;ctx.shadowColor='#264c3523';
     rect(54,53,972,height-106,52,'white');
     ctx.shadowColor='transparent';
-    pin(150,124,18,'#ffa82e',.42);
-    pin(126,125,20,purple,-.33);
+    pin(150,124,18,gold,.42);
+    pin(126,125,20,brand,-.33);
     type('어디서볼까',188,132,41,820,ink);
-    rect(794,94,174,68,34,'#f1efff');
-    type(count+'명 약속',881,130,32,680,purple,150,'center');
+    rect(794,94,174,68,34,tint);
+    type(count+'명 약속',881,130,32,680,brand,150,'center');
     titleLines.forEach((t,i)=>type(t,113,231+i*48,42,700,ink,495));
     type(dateLabel(when.value),113,348+offset,37,600,secondary,500);
-    type(TimeUI.clock(at),108,454+offset,127,830,purple,490);
+    type(TimeUI.clock(at),108,454+offset,127,830,brand,490);
     if(!illustration(ctx)){
-      circle(796,309,136,'#f2efff');
-      pin(841,293,57,'#ffae32',.29);
-      pin(746,283,66,purple,-.29);
+      circle(796,309,136,tint);
+      pin(841,293,57,gold,.29);
+      pin(746,283,66,brand,-.29);
     }
     const divide=562+offset;
-    line(109,divide,971,divide,'#d6d1ed',3,[12,11]);
+    line(109,divide,971,divide,color('--line'),3,[12,11]);
     ctx.save();
     ctx.globalCompositeOperation='destination-out';
     circle(54,divide,25,'white');circle(1026,divide,25,'white');
     ctx.globalCompositeOperation='destination-over';
     ctx.fillStyle=bg;ctx.fillRect(0,0,1080,height);ctx.restore();
-    pin(147,divide+90,30,purple);
+    pin(147,divide+90,30,brand);
     placeLines.forEach((t,i)=>type(t,213,divide+95+i*70,60,780,ink,770));
     addressLines.forEach((t,i)=>type(t,213,divide+158+(placeLines.length-1)*70+i*40,32,530,secondary,770));
-    meetingLines.forEach((t,i)=>type(t,213,meetingTop+9+i*48,38,710,purple,760));
+    meetingLines.forEach((t,i)=>type(t,213,meetingTop+9+i*48,38,710,brand,760));
     if(point) type(mapNote(place,point),213,stopTop-52,30,550,secondary,760);
     let y=stopTop, previous=divide+170;
     rows.forEach((lines,i)=>{
       const meters=Meet.describeDistance(Meet.distance(i?stops[i-1]:start,stops[i]));
-      line(147,previous,147,y+13,'#dacfff',5,[8,8]);
+      line(147,previous,147,y+13,color('--brand-line'),5,[8,8]);
       previous=y+83;
-      circle(147,y+48,29,'#f0ecff');
-      type(String(i+1),147,y+50,31,760,purple,40,'center');
+      circle(147,y+48,29,tint);
+      type(String(i+1),147,y+50,31,760,brand,40,'center');
       lines.forEach((t,k)=>type(t,213,y+50+k*50,41,660,ink,595));
       type(meters,966,y+50,31,590,secondary,145,'right');
       y+=lines.length*50+58;
     });
     const foot=height-127;
     type(stops.length ? '방문 순서 · 구간별 직선거리' : '여기서 만나요!',113,foot,29,570,secondary);
-    line(850,foot,956,foot,purple,6,[2,10]);
-    circle(839,foot,10,purple);
-    circle(963,foot,10,'#ffac32');
+    line(850,foot,956,foot,brand,6,[2,10]);
+    circle(839,foot,10,brand);
+    circle(963,foot,10,gold);
   }
 
   function render(body,m,status,showMap,shareable){

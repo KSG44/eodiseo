@@ -26,7 +26,10 @@ const {createServer}=require('../server.cjs');
       const write=CanvasRenderingContext2D.prototype.fillText;
       window.ticketText=[];
       CanvasRenderingContext2D.prototype.fillText=function(...args){
-        if(this.canvas.classList.contains('ticket')) window.ticketText.push(args[0]);
+        if(this.canvas.classList.contains('ticket')) {
+          window.ticketText.push(args[0]);
+          if(/^\d{1,2}:\d{2}$/.test(args[0])) window.ticketTimeColor=this.fillStyle;
+        }
         return write.apply(this,args);
       };
     });
@@ -42,6 +45,9 @@ const {createServer}=require('../server.cjs');
     await page.goto(root);
     await page.waitForSelector('#boot',{state:'hidden'});
     await page.click('#exampleTrip');
+    const brand=await page.locator('#openPlanner').evaluate(el=>getComputedStyle(el).backgroundColor);
+    assert.equal(brand,'rgb(57, 103, 71)');
+    assert.equal(await page.locator('.destination .pin-shape').evaluate(el=>getComputedStyle(el).color),brand);
     await page.click('#openPlanner');
     await page.click('#planNext');
     await page.click('#recommendedSpot');
@@ -103,6 +109,7 @@ const {createServer}=require('../server.cjs');
     assert.ok(alt.includes('서울역') && alt.includes(label) && alt.includes(coords));
     assert.ok(!alt.includes(recommendation));
     const drawn=await page.evaluate(()=>window.ticketText.join(''));
+    assert.equal(await page.evaluate(()=>window.ticketTimeColor),'#396747');
     assert.ok(drawn.includes(coords));
     assert.ok(drawn.replaceAll(' ','').includes(label.replaceAll(' ','')));
     await page.click('#copyPlan');

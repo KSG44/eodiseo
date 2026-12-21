@@ -56,7 +56,7 @@ function drawMap(refit = true) {
   $('#compare').hidden = !region || results.hidden || ranked.length < 2;
   $('#compare span').textContent = comparing ? '전체 동선 보기' : '후보 ' + ranked.length + '곳 보기';
   const origins = comparing ? ranked.map(({place}, i) => ({
-    place:i === selected ? null : Planner.destination(place), letter:String(i + 1), pin:'#7363b8', badge:'#554699', candidate:true
+    place:i === selected ? null : Planner.destination(place), letter:String(i + 1), pin:'#547266', badge:'#2c4a43', candidate:true
   })) : rows.map((row, i) => ({
     place: Travel.origin(row), mode: row.arrival?.mode, letter: letter(i), ...colors[i]
   }));

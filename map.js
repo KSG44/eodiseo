@@ -272,7 +272,7 @@ const EodiseoMap = (() => {
         occupied.push({x, y:y - (small ? 25 : 39), w:small ? 23 : 35, h:small ? 26 : 40});
         occupied.push({x:x + (right ? 1 : -1) * (w + (small ? 25 : 38)), y:y - (small ? 29 : 44), w, h:small ? 17 : 24});
       } else occupied.push({x, y: y - (small ? 42 : 65), w: small ? 47 : 68, h: small ? 44 : 70});
-      drawing = `<g fill="#704bff"><circle cx="${x}" cy="${y}" r="${r * 1.38}" opacity=".08" stroke="#6444e8"/><circle cx="${x}" cy="${y}" r="${r * .86}" opacity=".13"/><circle cx="${x}" cy="${y}" r="${r * .4}" opacity=".17"/></g>`;
+      drawing = `<g fill="var(--brand)"><circle cx="${x}" cy="${y}" r="${r * 1.38}" opacity=".08" stroke="var(--deep)"/><circle cx="${x}" cy="${y}" r="${r * .86}" opacity=".13"/><circle cx="${x}" cy="${y}" r="${r * .4}" opacity=".17"/></g>`;
     }
     const stacked = new Map();
     markers.forEach((item, i) => {
@@ -398,7 +398,7 @@ const EodiseoMap = (() => {
       item.button.querySelector('strong').innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>';
       markers.push(item);
     }
-    target = recommendation ? marker(recommendation, '#694af7', '', onResult) : null;
+    target = recommendation ? marker(recommendation, 'var(--brand)', '', onResult) : null;
     if (target && itinerary) target.button.setAttribute('aria-label', '약속 장소 ' + recommendation.name);
     if (refit) fit();
     else render();
@@ -408,7 +408,7 @@ const EodiseoMap = (() => {
     picking = active;
     pins.replaceChildren();
     markers = [];
-    target = active ? marker({ name: caption }, '#694af7', '') : null;
+    target = active ? marker({ name: caption }, 'var(--brand)', '') : null;
     if (active && origin) Object.assign(camera, { lat: origin.lat, lon: origin.lon, zoom: 132 });
     measure();
     render();
