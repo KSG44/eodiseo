@@ -24,8 +24,22 @@ const Schedule=(()=>{
       if((until!=null && at>until) || at<(arrivals[i] ?? ready ?? legs[i]?.minutes ?? 0)) late.push(i);
     });
     const valid=suggested!=null && Number.isInteger(at) && at>=earliest && at<=latest;
-    return {at,suggested,earliest,latest,valid,arrivals,late,missing,blocked,fixed};
+    return {at,suggested,earliest,latest,valid,arrivals,late,missing,blocked,fixed,assumed:!fixed && chosen==null};
   }
-  return {suggest};
+
+  function window(answer,returns,wantedMinutes=returns?.wantedMinutes) {
+    const known=returns?.entries.filter(e=>e.leave!=null).length??0;
+    const total=answer.arrivals.length;
+    const basis={known,total,assumed:answer.assumed,start:null,end:null,minutes:null,shortfall:null};
+    if(!returns) return {...basis,status:'absent'};
+    if(answer.missing.length || returns.missing) return {...basis,status:'unknown'};
+    const start=Math.max(answer.earliest,answer.at??0);
+    const end=returns.latest;
+    if(start>answer.latest || start>end) return {...basis,status:'conflict'};
+    const minutes=end-start;
+    const shortfall=wantedMinutes==null?null:Math.max(0,wantedMinutes-minutes);
+    return {...basis,start,end,minutes,shortfall,status:shortfall?'short':'ok'};
+  }
+  return {suggest,window};
 })();
 if(typeof module!=='undefined') module.exports=Schedule;

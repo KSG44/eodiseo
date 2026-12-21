@@ -56,7 +56,7 @@ function drawMap(refit = true) {
   $('#compare').hidden = !region || results.hidden || ranked.length < 2;
   $('#compare span').textContent = comparing ? '전체 동선 보기' : '후보 ' + ranked.length + '곳 보기';
   const origins = comparing ? ranked.map(({place}, i) => ({
-    place:i === selected ? null : place, letter:String(i + 1), pin:'#7363b8', badge:'#554699', candidate:true
+    place:i === selected ? null : Planner.destination(place), letter:String(i + 1), pin:'#7363b8', badge:'#554699', candidate:true
   })) : rows.map((row, i) => ({
     place: Travel.origin(row), mode: row.arrival?.mode, letter: letter(i), ...colors[i]
   }));
@@ -78,7 +78,7 @@ function drawMap(refit = true) {
     }
   }
   EodiseoMap.update({
-    origins, recommendation:ranked[selected]?.place, onEdit:editMarker, onResult:openResult,
+    origins, recommendation:Planner.destination(ranked[selected]?.place), onEdit:editMarker, onResult:openResult,
     refit, plan:comparing ? null : plan, onPlan:choosePlan, preview
   });
 }
@@ -97,7 +97,8 @@ function refresh(refit = true, keepPlace = null) {
   selected = 0;
   const origins = rows.map(Travel.origin);
   const ready = origins.every(Boolean);
-  const limit = purpose ? Purpose.poolSize : 3;
+  const compareReturn = !results.hidden && rows.some(r=>r.returnTrip?.wantedMinutes || r.returnTrip?.endAt!=null);
+  const limit = purpose || compareReturn ? Purpose.poolSize : 3;
   const canRoute = ready && category === 'station';
   planStop = Travel.nearestStop(plan, groups.station);
   const travel = order === 'travel' && (!plan || !!planStop);
@@ -119,19 +120,25 @@ function refresh(refit = true, keepPlace = null) {
   else if (order === 'travel') ranked = Travel.rank({rows, candidates:available, category, region, plan, limit, metro:travel ? metro : []});
   else ranked = Meet.rank(origins, available[category], order, region, limit);
   if (purpose && ranked.length) {
-    ranked = rankForPurpose(ranked, purpose, order, new Set(rows.filter(r=>r.arrival).map(Travel.origin)));
+    ranked = rankForPurpose(ranked, purpose, order, new Set(rows.filter(r=>r.arrival).map(Travel.origin)),compareReturn?limit:3);
   }
   if (!results.hidden) {
     TimeUI.attach(ranked);
-    ranked=Homebound.rank(ranked,rows,TimeUI.date,Planner.lastStop);
+    ranked=Homebound.rank(ranked,rows,TimeUI.date,Planner.lastStop,undefined,Planner.startAt);
+    if(ranked.length>3) {
+      const keep=ranked.find(item=>item.place===keepPlace);
+      ranked=ranked.slice(0,3);
+      if(keep && !ranked.includes(keep)) ranked[2]=keep;
+    }
     if (keepPlace) selected=Math.max(0,ranked.findIndex(item=>item.place===keepPlace));
   }
   comparing = !results.hidden && ranked.length > 1 && !!(ranked[0].hubsOnly || ranked[0].anchor);
   $('#pick').disabled = rows.length === colors.length && origins.every(Boolean);
   const empty = rows.length === 2 && !rows.some(row => row.text);
   const sample = sampleOrigins();
-  const resetLabel = region && sample ? '예시 지우기' : empty && !region ? '예시 보기' : '초기화';
-  $('#reset').innerHTML = icon('reset') + resetLabel;
+  const demo = empty && !region;
+  const resetLabel = sample ? '예시 지우기' : demo ? '3명 예시 보기' : '초기화';
+  $('#reset').innerHTML = icon(demo ? 'friends' : 'reset') + resetLabel;
   $('#exampleTrip').hidden = !!region || !(empty || sample);
   $('#region b').textContent = region || '어디든';
   $('#region').setAttribute('aria-label', '만날 지역 ' + (region || '어디든'));
@@ -142,7 +149,7 @@ function refresh(refit = true, keepPlace = null) {
   $('#scopeLabel').hidden = !region;
   $('#scopeLabel span').textContent = region;
   $('#edit span').textContent = region ? '조건 수정' : '출발지 수정';
-  $('#introText').textContent = region ? '교통편을 눌러 내릴 곳을 고르세요.' : '모두에게 가까운 중간 장소를 찾아요.';
+  $('#introText').textContent = region ? '교통편을 눌러 내릴 곳을 고르세요.' : '각자 출발할 역이나 동네를 입력하세요.';
   $('#originsTitle').textContent = region ? '출발지와 교통편' : '출발지';
   $('#submit span').textContent = region ? '약속 장소 찾기' : '중간 장소 찾기';
   drawMap(refit);
@@ -521,6 +528,7 @@ function drawResults() {
   if (timed && rows.some(r=>r.ready!=null || r.until!=null)) {
     $('#explanation').textContent += ' 가능한 시간에 맞는 후보를 우선해요.';
   }
+  if(returns?.wantedMinutes) $('#explanation').textContent+=' 함께할 시간 '+TimeUI.duration(returns.wantedMinutes)+' 이상을 우선해요.';
   if(returns?.endAt!=null) $('#explanation').textContent+=' '+TimeUI.clock(returns.endAt)+'에 마칠 수 있는 후보를 우선해요.';
   $('#ranked').replaceChildren();
   if (!ranked.length) {
@@ -543,8 +551,11 @@ function drawResults() {
       : travel && trips ? '합류까지 최대 ' + Math.max(...trips.map(t => t.stops)) + '정거장'
       : trips ? '최대 ' + item.worst + '점'
       : (order === 'average' ? '평균 ' + Meet.describeDistance(average) : '최대 ' + Meet.describeDistance(max));
-    const extra = (current ? address(place) : place.area) + ' · ' + measure;
-    info.append(element('strong', '', place.name));
+    const extra = current && order==='fair' ? address(place) : (current ? address(place) : place.area) + ' · ' + measure;
+    const title = element('span','rank-title');
+    title.append(element('strong','',place.name));
+    if (current) title.append(element('span', 'longest', item.time ? '최장 약 '+TimeUI.duration(item.time.worst) : '시간 확인 필요'));
+    info.append(title);
     const access = accessInfo(place);
     if (access && current) info.append(element('span', 'access', access));
     info.append(element('span', 'address', extra));
@@ -559,16 +570,6 @@ function drawResults() {
     card.append(top);
     if (current) {
       const detail = element('div', 'detail');
-      detail.append(actions(place));
-      const facts = element('div', 'rank-facts');
-      facts.append(element('strong','',Purpose.metrics(item).label));
-      if (rows.some(row=>row.arrival)) facts.append(element('p','','교통편을 선택한 사람은 내린 곳부터 계산해요.'));
-      const comparison = Purpose.compare(item,ranked);
-      if (comparison) facts.append(element('p','',comparison));
-      if (item.purposeNote) facts.append(element('p','purpose-note',item.purposeNote));
-      if (item.conflict) facts.append(element('p','conflict','이 후보는 출발·도착 시각 조율이 필요해요.'));
-      detail.append(facts);
-      if(item.returns) detail.append(Homebound.result(item,ranked));
       const why = region && recommendationNote(item);
       if (why) {
         const reason = element('p', 'reason');
@@ -576,6 +577,17 @@ function drawResults() {
         reason.append(why);
         detail.append(reason);
       }
+      detail.append(actions(place,Planner.pointFor(place)));
+      const facts = element('div', 'rank-facts');
+      const metrics = Purpose.metrics(item);
+      const basis = rows.some(row=>row.arrival) ? ' · 교통편은 내린 곳부터' : '';
+      facts.append(element('strong','',(item.time ? '예상 평균 '+metrics.mean+'분' : metrics.label)+basis));
+      const comparison = Purpose.compare(item,ranked);
+      if (comparison) facts.append(element('p','',comparison));
+      if (item.purposeNote) facts.append(element('p','purpose-note',item.purposeNote));
+      if (item.conflict) facts.append(element('p','conflict','이 후보는 출발·도착 시각 조율이 필요해요.'));
+      detail.append(facts);
+      if(item.returns) detail.append(Homebound.result(item,ranked));
       const list = element('div', 'distances');
       distances.forEach((d, i) => {
         const line = element('div', 'distance');
@@ -609,7 +621,7 @@ function drawResults() {
           list.append(line);
         }
       });
-      detail.append(list, Rendezvous.render(place));
+      detail.append(list, Rendezvous.render(place,Planner.pointFor(place)));
       if (plan) detail.append(firstLeg(item));
       card.append(detail);
     }
@@ -617,17 +629,18 @@ function drawResults() {
   }
 }
 
-function actions(place) {
+function actions(place,point) {
+  const destination=Rendezvous.target(place,point);
   const wrapper = element('div', 'actions');
   const map = element('a');
   map.target = '_blank';
   map.rel = 'noreferrer';
-  map.href = urlOf(place);
+  map.href = urlOf(destination);
   map.innerHTML = '카카오맵 ' + icon('open');
   const share = element('button', 'primary');
   share.innerHTML = icon('share') + '장소 공유';
   share.onclick = () => {
-    $('#shareText').value = ['여기서 만나요!', place.name+' · '+address(place), Rendezvous.label(place), urlOf(place)].filter(Boolean).join('\n');
+    $('#shareText').value = ['여기서 만나요!', place.name+' · '+address(place), Rendezvous.label(place,point), urlOf(destination)].filter(Boolean).join('\n');
     $('#copyStatus').textContent = '';
     $('#share').showModal();
   };
@@ -701,24 +714,42 @@ function drawSaved() {
   }
 }
 
-function pick(i) {
+function pick(i, meeting = null) {
   closePopup();
   locating = null;
-  choosing = i;
+  choosing = {index:i, meeting};
+  if (meeting) $('.bar nav').inert = true;
   $('main').classList.add('picking');
-  $('#pickTitle').textContent = letter(i) + ' 출발지 선택';
+  $('#pickTitle').textContent = meeting ? '만날 지점 선택' : letter(i) + ' 출발지 선택';
+  $('#pickBar p').setAttribute('role', 'status');
+  $('#pickBar p').textContent = meeting ? '약속 장소 2km 안을 누르거나 화살표로 이동하세요.' : '지도를 움직이거나 원하는 지점을 누르세요.';
   $('#pickBar').hidden = false;
-  EodiseoMap.pick(true, rows[i]?.place);
+  EodiseoMap.pick(true, meeting ? meeting.origin : rows[i]?.place, meeting ? '여기서 만나요' : '여기서 출발');
   window.scrollTo(0, 0);
   $('#base').focus({preventScroll:true});
 }
 
-function exitPick() {
+function exitPick(point) {
+  const selection = choosing;
   choosing = -1;
+  if (selection.meeting) $('.bar nav').inert = false;
   $('main').classList.remove('picking');
   $('#pickBar').hidden = true;
   EodiseoMap.pick(false);
   drawMap();
+  selection.meeting?.finish(point);
+}
+
+function confirmPick() {
+  const {lat, lon} = EodiseoMap.center();
+  if (!choosing.meeting) return usePoint(choosing.index, {lat, lon}, false);
+  const pin = {lat: +lat.toFixed(6), lon: +lon.toFixed(6)};
+  if (Meet.distance(choosing.meeting.place, pin) > 2) {
+    $('#pickBar p').textContent = '너무 멀어요. 약속 장소 2km 안에서 다시 골라 주세요.';
+    $('#base').focus({preventScroll:true});
+    return;
+  }
+  exitPick(pin);
 }
 
 function usePoint(i, point, current) {
@@ -808,8 +839,8 @@ function bindControls() {
     pick(i === -1 ? rows.length : i);
   };
   $('#pickInstead').onclick = () => pick(editing);
-  $('#cancelPick').onclick = exitPick;
-  $('#confirmPick').onclick = () => usePoint(choosing, EodiseoMap.center(), false);
+  $('#cancelPick').onclick = () => exitPick();
+  $('#confirmPick').onclick = confirmPick;
   $('#locate').onclick = locate;
   $('#help').onclick = () => $('#info').showModal();
   window.addEventListener('storage', event => {
@@ -852,8 +883,10 @@ function bindControls() {
   document.addEventListener('focusin', dismiss);
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || $('dialog[open]')) return;
-    if (choosing !== -1) exitPick();
-    else closePopup();
+    if (choosing !== -1) {
+      e.preventDefault();
+      exitPick();
+    } else closePopup();
   });
   panel.addEventListener('scroll', positionPopup);
   window.addEventListener('resize', positionPopup);
@@ -891,7 +924,7 @@ async function start() {
   saved = loadSaved();
   $('#saved').classList.toggle('has-saved', saved.size > 0);
   example = ['홍대입구역', '청량리역', '강남역'].map(name => groups.station.find(p => p.name === name && p.area.startsWith('서울 ')));
-  rows = example.map(draft);
+  rows = [draft(null),draft(null)];
   EodiseoMap.setLabels(groups);
   displayCategories();
   bindControls();

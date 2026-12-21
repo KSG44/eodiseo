@@ -26,7 +26,9 @@ const Planner=(()=>{
 
   function scheduleForm() {
     const m=model;
-    const {people,place,when}=m;
+    const {people,when}=m;
+    const place=Rendezvous.start(m);
+    const keyForTrip=place.pinKey??place;
     const editor=element('div','schedule-form');
     const heading=element('div','meeting-place');
     heading.innerHTML=icon('pin');
@@ -73,10 +75,10 @@ const Planner=(()=>{
       amount.setAttribute('aria-label',(row.nick||letter(i))+' 이동 시간 수정');
       const ready=time('ready'+i,row.ready);
       const until=time('until'+i,row.until);
-      const minutes=input('minutes'+i,'number',row.manual?.get(place)??'');
+      const minutes=input('minutes'+i,'number',row.manual?.get(keyForTrip)??'');
       minutes.min='0'; minutes.max='1439'; minutes.inputMode='numeric';
       const edit=element('div','duration-field');
-      const reset=button('자동으로',()=>{minutes.value='';row.manual.delete(place);update();},'text-action');
+      const reset=button('자동으로',()=>{minutes.value='';row.manual.delete(keyForTrip);update();},'text-action');
       const source=hint('');
       const detail=hint('');
       const route=hint('');
@@ -99,8 +101,8 @@ const Planner=(()=>{
       ready.oninput=()=>set('ready',ready);
       until.oninput=()=>set('until',until);
       minutes.oninput=()=>{
-        if(!minutes.value) row.manual.delete(place);
-        else if(minutes.validity.valid) row.manual.set(place,minutes.valueAsNumber);
+        if(!minutes.value) row.manual.delete(keyForTrip);
+        else if(minutes.validity.valid) row.manual.set(keyForTrip,minutes.valueAsNumber);
         m.chosen=null;
         update();
       };
@@ -114,7 +116,7 @@ const Planner=(()=>{
       entry.automatic=TimeUI.lookup({...row,manual:null},m.fewest,when)(place);
       route.textContent=TimeUI.describe(entry.automatic);
       minutes.placeholder=entry.automatic ? '자동 '+entry.automatic.minutes+'분' : '이동 시간';
-      edit.hidden=!!entry.automatic && !row.manual.has(place);
+      edit.hidden=!!entry.automatic && !row.manual.has(keyForTrip);
     }
     function calculateAll() {
       if(Rooms.dateValid(date.value)) {
@@ -125,12 +127,13 @@ const Planner=(()=>{
       update();
     }
     function update() {
-      const legs=entries.map(({row,automatic})=>row.manual.has(place) ?
-        {minutes:row.manual.get(place),mode:'manual'} : automatic);
+      const legs=entries.map(({row,automatic})=>row.manual.has(keyForTrip) ?
+        {minutes:row.manual.get(keyForTrip),mode:'manual'} : automatic);
       answer=Schedule.suggest(people,legs,m.chosen);
       const validDate=Rooms.dateValid(date.value);
       const bad=entries.some(x=>!x.minutes.validity.valid || x.ready.validity.badInput || x.until.validity.badInput);
       m.at=answer.at;
+      m.answer=answer;
       Homebound.planner(m,returns);
       if(m.chosen==null && document.activeElement!==meeting) meeting.value=answer.at==null?'':clock(answer.at);
       auto.disabled=answer.suggested==null;
@@ -175,7 +178,7 @@ const Planner=(()=>{
       Object.assign(rows[i],{ready,until,manual:new Map(manual)});
     });
     savedDraft={origins:[...rows],locations:rows.map(Travel.origin),preset:plan,place:m.place,
-      at:m.chosen,stops:m.stops,title:m.title};
+      at:m.chosen,stops:m.stops,title:m.title,stays:m.stays,rides:m.rides,point:m.point};
     refresh(false,ranked[selected]?.place);
   }
 
@@ -214,17 +217,18 @@ const Planner=(()=>{
       };
       body.append(field('약속 이름',name));
     }
-    if(m.archive) body.append(Library.archiveTools(m),Rendezvous.render(m.place));
+    if(m.archive) body.append(Library.archiveTools(m),Rendezvous.render(m.place,m.point));
     if(!m.final) {
-      const info=Homebound.summary(m.people,m.when,m.stops.at(-1)||m.place);
-      if(info) body.append(Homebound.report(info,m.at));
+      const info=Homebound.summary(m.people,m.when,Rendezvous.end(m));
+      if(info) body.append(Homebound.report(info,m.at,m.answer));
     }
+    if(details(m).timing) body.append(Timeline.preview(m));
     const card=AppointmentCard.render(body,m,message,showMap,!m.confirm);
     if(m.confirm) {
       const confirm=button('이 약속으로 확정',async()=>{
         confirm.disabled=true;
         try {
-          await m.confirm({place:m.place.id,at:m.at,stops:m.stops.map(p=>p.id)},m.people[0].returnTrip);
+          await m.confirm(publicPlan(m),m.people.map(p=>p.returnTrip));
           dialog.close();
           model=null;
         } catch(error) {
@@ -246,13 +250,16 @@ const Planner=(()=>{
     $('main').classList.add('show-route');
     $('.bar nav').inert=true;
     $('#routeBar').hidden=false;
-    const {place,stops}=model;
+    const {stops,point}=model;
+    const place=Rendezvous.target(model.place,point);
     let total=0;
     const origins=stops.map((p,i)=>{
       total+=Meet.distance(i?stops[i-1]:place,p);
       return {place:p,letter:String(i+1),pin:'#e66a3c',badge:'#ce5128'};
     });
-    $('#routeLength').textContent=stops.length ? '약속 장소부터 '+stops.length+'곳 · 직선 합계 '+Meet.describeDistance(total) : place.name+'에서 만나요';
+    const start=point ? point.label+(place===model.place?' · 장소 중심 표시':' · 직접 찍은 핀') : '';
+    const length=stops.length ? (point?'':'약속 장소부터 ')+stops.length+'곳 · 직선 합계 '+Meet.describeDistance(total) : '';
+    $('#routeLength').textContent=[start,length].filter(Boolean).join('\n') || place.name+'에서 만나요';
     window.scrollTo(0,0);
     EodiseoMap.update({origins,recommendation:place,onEdit:hideMap,onResult:hideMap,refit:true,preview:[],itinerary:true});
     $('#returnPlan').focus({preventScroll:true});
@@ -271,6 +278,22 @@ const Planner=(()=>{
   function build(place,people,when,title,stops,chosen=null,confirm=null,fewest=order==='changes') {
     model={place,people:people.map(p=>({...p,manual:new Map(p.manual)})),when:{...when},title,stops:[...stops],
       count:people.length,chosen,confirm,fewest};
+    const saved=!confirm && canResume(place) ? savedDraft:null;
+    model.stays=new Map(saved?.stays);
+    model.rides=new Map(saved?.rides);
+    model.point=saved?.point;
+    model.onPointChange=(point,moved)=>{
+      if(!confirm) savedDraft.point=point;
+      if(!moved) return;
+      const destination=Rendezvous.start(model);
+      const legs=model.people.map(row=>TimeUI.lookup(row,fewest,model.when)(destination));
+      const answer=Schedule.suggest(model.people,legs,model.chosen);
+      model.answer=answer;
+      model.ok=answer.valid;
+      model.at=answer.at??model.at;
+      tabs.children[2].disabled=!model.ok;
+      if(!confirm) refresh(false,place);
+    };
     if(!confirm) model.onReturnChange=()=>{
       model.people.forEach(({returnTrip},i)=>{people[i].returnTrip=returnTrip;});
       refresh(false,ranked[selected]?.place);
@@ -278,32 +301,77 @@ const Planner=(()=>{
     go(0);
   }
   function canResume(p) {
-    return savedDraft?.place===p && savedDraft.preset===plan && savedDraft.origins.length===rows.length &&
+    return savedDraft?.place===p && sameTrip();
+  }
+  function sameTrip() {
+    return savedDraft && savedDraft.preset===plan && savedDraft.origins.length===rows.length &&
       rows.every((r,i)=>savedDraft.origins[i]===r && savedDraft.locations[i]===Travel.origin(r));
   }
+  function pointFor(p) {
+    return canResume(p)?savedDraft.point:undefined;
+  }
+  function destination(p) {
+    return p && Rendezvous.target(p,pointFor(p));
+  }
   function lastStop(p) {
-    return canResume(p)?savedDraft.stops.at(-1)||p:plan||p;
+    return canResume(p)?Rendezvous.end(savedDraft):plan||p;
+  }
+  function startAt() {
+    return sameTrip()?savedDraft.at:null;
   }
   function personal() {
     const p=ranked[selected].place;
     const resume=canResume(p);
     build(p,rows,TimeUI.date,resume?savedDraft.title:'우리 모임',
-      resume?savedDraft.stops:plan && plan!==p?[plan]:[],resume?savedDraft.at:null);
+      resume?savedDraft.stops:plan && plan!==p?[plan]:[],startAt());
   }
   function group(state,place,people,confirm) {
     const choice=state.choices.find(c=>c.place===place.id);
     build(place,people,{value:state.date,holiday:state.holiday},state.title,[],choice.at,confirm,!!choice.fewest);
   }
-  function confirmed(state) {
-    return {own:state.me,region:state.region,place:places[state.final.place],count:state.members.length,when:{value:state.date},title:state.title,
-      at:state.final.at,stops:state.final.stops.map(id=>places[id]),final:true};
+  function details(m) {
+    const path=[Rendezvous.start(m),...m.stops];
+    const stays=path.map(p=>m.stays?.get(p.id)??0);
+    const rides=m.stops.map((p,i)=>m.rides?.get(Timeline.segment(path[i],p))??null);
+    const extra={};
+    if(stays.some(Boolean) || rides.some(n=>n!==null)) extra.timing={stays,rides};
+    if(m.when.holiday) extra.holiday=true;
+    if(m.point) extra.point=m.point;
+    return extra;
   }
-  function final(state) {
-    model=confirmed(state);
+  function publicPlan(m) {
+    return {place:m.place.id,at:m.at,stops:m.stops.map(p=>p.id),...details(m)};
+  }
+  function restoreDetails(m,data) {
+    const {timing,holiday,point}=Rooms.details(data,m.stops.length+1,m.place);
+    if(point) m.point=point;
+    const path=[Rendezvous.start(m),...m.stops];
+    if(holiday) m.when.holiday=true;
+    if(timing) {
+      m.stays=new Map(path.map((p,i)=>[p.id,timing.stays[i]]));
+      m.rides=new Map();
+      timing.rides.forEach((n,i)=>{
+        if(n!=null) m.rides.set(Timeline.segment(path[i],path[i+1]),n);
+      });
+    }
+    return m;
+  }
+  function confirmed(state,ownTrip=Rooms.onDate(state.me,state.date)?.returnTrip) {
+    return restoreDetails({own:state.me,ownTrip,region:state.region,place:places[state.final.place],count:state.members.length,when:{value:state.date,holiday:state.holiday},title:state.title,
+      at:state.final.at,stops:state.final.stops.map(id=>places[id]),final:true},state.final);
+  }
+  function final(state,ownTrip) {
+    model=confirmed(state,ownTrip);
     go(2);
   }
   function start(){
     $('#openPlanner').onclick=personal;
+    dialog.addEventListener('close',()=>{
+      if(model && !model.final && !model.confirm && !inMap && choosing===-1 && !results.hidden) {
+        drawResults();
+        drawMap(false);
+      }
+    });
     $('#returnPlan').onclick=hideMap;
     document.addEventListener('keydown',event=>{
       if(!inMap || event.key!=='Escape') return;
@@ -316,5 +384,5 @@ const Planner=(()=>{
     go(2);
     $('#plannerTitle').textContent='보관한 약속';
   }
-  return {start,group,final,archive,confirmed,lastStop};
+  return {start,group,final,archive,confirmed,details,publicPlan,restoreDetails,lastStop,startAt,pointFor,destination};
 })();

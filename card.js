@@ -8,11 +8,16 @@ const AppointmentCard=(()=>{
     const day=new Date(value+'T12:00:00Z');
     return day.getUTCFullYear()+'년 '+(day.getUTCMonth()+1)+'월 '+day.getUTCDate()+'일 ('+'일월화수목금토'[day.getUTCDay()]+')';
   }
-  function text({title,place,when,at,count,stops},links=true) {
+  function mapNote(place,point) {
+    if(!point) return '';
+    return Rendezvous.target(place,point)===place ? '지도는 장소 중심 기준' : '직접 찍은 핀 · '+point.lat+', '+point.lon;
+  }
+  function text({title,place,point,when,at,count,stops},links=true) {
     const lines=[title+' · '+count+'명',dateLabel(when.value)+' '+TimeUI.clock(at),'약속 장소  '+place.name+' · '+address(place)];
-    const meeting=Rendezvous.label(place);
-    if(meeting) lines.push('추천 만남 지점  '+meeting);
-    if(links) lines.push(urlOf(place));
+    const meeting=Rendezvous.label(place,point);
+    if(meeting) lines.push((point?'만날 지점  ':'추천 만남 지점  ')+meeting);
+    if(point) lines.push(mapNote(place,point));
+    if(links) lines.push(urlOf(Rendezvous.target(place,point)));
     stops.forEach((p,i)=>{
       lines.push((i+1)+'. '+p.name+' · '+address(p));
       if(links) lines.push(urlOf(p));
@@ -34,7 +39,7 @@ const AppointmentCard=(()=>{
     } catch {return false;}
   }
 
-  function paint(canvas,{title,place,when,at,count,stops}) {
+  function paint(canvas,{title,place,point,when,at,count,stops}) {
     canvas.width=1080;
     const ctx=canvas.getContext('2d');
     const font=(size,weight)=>{ctx.font=weight+' '+size+'px Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif';};
@@ -57,8 +62,11 @@ const AppointmentCard=(()=>{
     const addressLines=wrap(address(place),770,32,530);
     const offset=Math.max(0,(titleLines.length-2)*48);
     const rows=stops.map(p=>wrap(p.name,595,41,660));
-    const meeting=Rendezvous.label(place);
-    const stopTop=779+offset+(placeLines.length-1)*70+(addressLines.length-1)*40+(meeting?66:0);
+    const start=Rendezvous.target(place,point);
+    const meeting=Rendezvous.label(place,point);
+    const meetingLines=meeting ? wrap((point?'만날 지점  ·  ':'추천  ·  ')+meeting,760,38,710) : [];
+    const meetingTop=779+offset+(placeLines.length-1)*70+(addressLines.length-1)*40;
+    const stopTop=meetingTop+(meeting?18+48*meetingLines.length:0)+(point?40:0);
     const stopsHeight=rows.reduce((n,lines)=>n+lines.length*50+58,0);
     const height=stopTop+stopsHeight+(stops.length ? 208 : 188);
     canvas.height=height;
@@ -118,10 +126,11 @@ const AppointmentCard=(()=>{
     pin(147,divide+90,30,purple);
     placeLines.forEach((t,i)=>type(t,213,divide+95+i*70,60,780,ink,770));
     addressLines.forEach((t,i)=>type(t,213,divide+158+(placeLines.length-1)*70+i*40,32,530,secondary,770));
-    if(meeting) type('추천  ·  '+meeting,213,stopTop-57,38,710,purple,760);
+    meetingLines.forEach((t,i)=>type(t,213,meetingTop+9+i*48,38,710,purple,760));
+    if(point) type(mapNote(place,point),213,stopTop-52,30,550,secondary,760);
     let y=stopTop, previous=divide+170;
     rows.forEach((lines,i)=>{
-      const meters=Meet.describeDistance(Meet.distance(i?stops[i-1]:place,stops[i]));
+      const meters=Meet.describeDistance(Meet.distance(i?stops[i-1]:start,stops[i]));
       line(147,previous,147,y+13,'#dacfff',5,[8,8]);
       previous=y+83;
       circle(147,y+48,29,'#f0ecff');
@@ -163,7 +172,10 @@ const AppointmentCard=(()=>{
     box.readOnly=true;
     box.setAttribute('aria-label','공유할 약속 내용');
     const mapLinks=element('div','shared-places');
-    for(const p of [m.place,...m.stops]) mapLinks.append(Itinerary.link(p,address(p)));
+    const start=Rendezvous.target(m.place,m.point);
+    const caption=m.point ? (start===m.place ? m.point.label+' · 장소 중심' : m.place.name+' · 직접 찍은 핀') : address(m.place);
+    mapLinks.append(Itinerary.link(start,caption));
+    for(const p of m.stops) mapLinks.append(Itinerary.link(p,address(p)));
     disclosure.append(label,mapLinks,box);
     const paintAgain=()=>{draw();box.value=text(m);};
     box.value=text(m);

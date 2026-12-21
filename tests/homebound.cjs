@@ -71,6 +71,8 @@ const { [engine]: runner }=require('playwright');
     assert.match(await page.textContent('#planBody .return-report'),/경복궁에서 출발/);
     await page.click('#planner .close');
     await page.reload();
+    await page.waitForSelector('#submit:enabled');
+    await page.click('#reset');
     await page.click('#submit');
     await page.click('#returnOptions');
     await set(0,'서울역','20:30','20');

@@ -3,7 +3,7 @@
 const DateOptions=(()=>{
   const title=date=>Rooms.dateValid(date) ? date+' ('+'일월화수목금토'[new Date(date+'T00:00:00Z').getUTCDay()]+')' : '날짜 선택';
 
-  function editor({date,holiday,mode,state,mine}){
+  function editor({date,holiday,common,tickets,state,mine}){
     const {button,input,field,pair,hint}=UI;
     const options=element('div','date-options');
     const times=element('div','date-times');
@@ -18,24 +18,71 @@ const DateOptions=(()=>{
     const entries=[];
     const toTime=n=>n==null?'':TimeUI.clock(n);
     const minutes=control=>control.value ? Math.floor(control.valueAsNumber/60000) : null;
-    const fromLabel=()=>mode.value?'표에 적힌 도착 시각':'출발 가능 시각';
+    function updateMode(entry) {
+      entry.from.value='';
+      entry.readyField.firstChild.textContent=(entry.trip||common).mode.value?'표에 적힌 도착 시각':'출발 가능 시각';
+    }
+    function useTicket(entry,source) {
+      const before=entry.trip||common;
+      entry.details.replaceChildren();
+      entry.trip=source?tickets(source,entry.key):null;
+      entry.custom.checked=!!entry.trip;
+      entry.details.hidden=!entry.trip;
+      if(entry.trip) {
+        const {mode,arrivalWrap,home}=entry.trip;
+        entry.details.append(field('이날의 교통편',mode),arrivalWrap,home);
+        mode.addEventListener('change',()=>updateMode(entry));
+      }
+      const after=entry.trip||common;
+      if(after.mode.value!==before.mode.value || after.arrival()!==before.arrival()) updateMode(entry);
+    }
     function append(day){
       const first=!entries.length;
       const w=mine && Rooms.onDate(mine,day?.date);
       const enabled=input('','checkbox');
       enabled.checked=!mine?.windows || !!w;
-      const from=input('','time',toTime(w?.ready)), until=input('','time',toTime(w?.until));
+      const key=[1,2,3].find(n=>!entries.some(e=>e.key===n));
+      const from=input('','time'), until=input('','time',toTime(w?.until));
+      const custom=input('dayTransport'+key,'checkbox');
+      const warning=hint('');
+      warning.setAttribute('role','status');
+      warning.hidden=true;
       const entry={
         date:first ? date : input('','date',day.date),
         holiday:first ? holiday : input('','checkbox'),
-        from,until,enabled,
-        readyField:field(fromLabel(),from),caption:element('span')
+        from,until,enabled,key,custom,warning,details:element('div','day-ticket'),
+        readyField:field('',from),caption:element('span')
+      };
+      useTicket(entry,w?.transport);
+      updateMode(entry);
+      from.value=toTime(w?.ready);
+      custom.onchange=()=>{
+        warning.hidden=true;
+        try { useTicket(entry,custom.checked?common.read():null); }
+        catch(error) {
+          custom.checked=false;
+          warning.textContent='기본 교통편을 먼저 확인해 주세요. '+error.message;
+          warning.hidden=false;
+        }
       };
       if(day) {
         entry.date.value=day.date;
         entry.holiday.checked=!!day.holiday;
       }
-      entry.date.oninput=()=>{entry.caption.textContent=title(entry.date.value)+' 참여 가능';};
+      let previousDate=entry.date.value;
+      entry.date.onchange=()=>{
+        if(!Rooms.dateValid(entry.date.value) || entry.date.value===previousDate) return;
+        previousDate=entry.date.value;
+        if(!entry.trip) return;
+        useTicket(entry,null);
+        from.value='';
+        warning.textContent='날짜가 바뀌어 기본 교통편으로 돌아갔어요. 새 날짜의 표와 시간을 확인하세요.';
+        warning.hidden=false;
+      };
+      entry.date.oninput=()=>{
+        entry.caption.textContent=title(entry.date.value)+' 참여 가능';
+        entry.fields?.setAttribute('aria-label',title(entry.date.value)+' 교통편과 시간');
+      };
       entries.push(entry);
       return entry;
     }
@@ -43,7 +90,7 @@ const DateOptions=(()=>{
       const multiple=entries.length>1;
       options.replaceChildren();
       times.replaceChildren();
-      if(multiple) times.append(hint('가능한 날만 체크하세요. 시각을 비우면 종일 가능해요. 출발지와 귀가편은 모든 날짜에 같게 적용돼요.'));
+      if(multiple) times.append(hint('참여할 날만 체크하세요. 표가 다른 날은 기본 교통편과 귀가편을 복사해 수정할 수 있어요.'));
       entries.forEach((entry,i)=>{
         const {date,holiday,from,until,enabled,readyField,caption}=entry;
         const suffix=i?String(i+1):'';
@@ -68,19 +115,23 @@ const DateOptions=(()=>{
         if(multiple){
           enabled.id='available'+(i+1);
           const check=element('label','check-label');
-          date.oninput();
           check.append(enabled,caption);
+          const toggle=element('label','check-label');
+          toggle.append(entry.custom,'이날만 교통편 변경');
+          const fields=element('fieldset','day-fields');
+          entry.fields=fields;
+          date.oninput();
+          fields.append(toggle,entry.warning,entry.details,inputs);
           const block=element('div','date-window');
-          block.append(check,inputs);
+          block.append(check,fields);
           times.append(block);
-          enabled.onchange=()=>{
-            inputs.hidden=!enabled.checked;
-            from.disabled=until.disabled=!enabled.checked;
-          };
+          enabled.onchange=()=>{fields.hidden=fields.disabled=!enabled.checked;};
           enabled.onchange();
         } else {
           enabled.checked=true;
-          from.disabled=until.disabled=false;
+          entry.fields=null;
+          if(entry.trip) useTicket(entry,null);
+          entry.warning.hidden=true;
           times.append(inputs);
         }
       });
@@ -89,11 +140,8 @@ const DateOptions=(()=>{
     if(state?.dates) state.dates.forEach(append);
     else append();
     render();
-    mode.addEventListener('change',()=>{
-      for(const entry of entries){
-        entry.from.value='';
-        entry.readyField.firstChild.textContent=fromLabel();
-      }
+    common.mode.addEventListener('change',()=>{
+      for(const entry of entries) if(!entry.trip) updateMode(entry);
     });
     return {
       options,times,
@@ -101,7 +149,15 @@ const DateOptions=(()=>{
       read(){
         const values=e=>({ready:minutes(e.from),until:minutes(e.until)});
         if(entries.length===1) return values(entries[0]);
-        return {windows:entries.filter(e=>e.enabled.checked).map(e=>({date:e.date.value,...values(e)}))};
+        const windows=entries.filter(e=>e.enabled.checked).map(e=>{
+          const slot={date:e.date.value,...values(e)};
+          if(e.trip) {
+            try { slot.transport=e.trip.read(); }
+            catch(error) { throw Error(title(slot.date)+' · '+error.message); }
+          }
+          return slot;
+        });
+        return {windows};
       }
     };
   }
@@ -154,10 +210,10 @@ const DateOptions=(()=>{
   function compareDays(state,rowsFor,choose) {
     const {button,hint}=UI;
     const total=state.members.length;
-    const airports=state.members.filter(p=>p.mode==='항공').map(p=>places[p.arrival]);
-    const locations=[...candidates.station,...new Set(airports)].filter(p=>Meet.within(p,state.region));
     const days=state.dates.map(day=>{
       const people=rowsFor(day.date);
+      const airports=people.filter(p=>p.arrival?.mode==='항공').map(p=>p.arrival.place);
+      const locations=[...candidates.station,...new Set(airports)].filter(p=>Meet.within(p,state.region));
       return {...day,...best(day,people,locations),absent:total-people.length};
     }).sort(compare);
     const box=element('div','date-overview');

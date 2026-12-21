@@ -14,7 +14,7 @@ const TimeUI = (() => {
       previous:Transit.dayFor(when.value,-1), arrival:!!row.arrival, fewest
     });
     return place => {
-      const minutes = row.manual?.get(place);
+      const minutes = row.manual?.get(place.pinKey??place);
       return minutes!=null ? {minutes,mode:'manual',transfers:null,via:[]} : calculate(place);
     };
   }
@@ -28,7 +28,8 @@ const TimeUI = (() => {
     if (!list.length || list[0].legs) return;
     const routes=rows.map(row=>lookup(row));
     for (const item of list) {
-      item.legs=routes.map(route=>route(item.place));
+      const dest=Planner.destination(item.place);
+      item.legs=routes.map(route=>route(dest));
       item.time=Transit.summarize(item.legs);
     }
   }
@@ -36,7 +37,10 @@ const TimeUI = (() => {
   function rank(candidates,limit) {
     const fits=rows.some(r=>r.ready!=null || r.until!=null) ? legs=>Schedule.suggest(rows,legs).valid : null;
     return Transit.rank(rows.map(Travel.origin), candidates,
-      rows.map(row=>lookup(row,order==='changes')), region, order, limit, fits);
+      rows.map(row=>{
+        const route=lookup(row,order==='changes');
+        return p=>route(Planner.destination(p));
+      }),region,order,limit,fits);
   }
 
   function describe(leg) {
@@ -58,7 +62,9 @@ const TimeUI = (() => {
     box.hidden=false;
     box.replaceChildren();
     const row=rows[i], leg=item.legs[i];
-    const heading=element('strong','',person(i)+' · '+Travel.origin(row).name+' → '+item.place.name);
+    const dest=Planner.destination(item.place);
+    const key=dest.pinKey??dest;
+    const heading=element('strong','',person(i)+' · '+Travel.origin(row).name+' → '+dest.name);
     box.append(heading,element('p','hint',describe(leg)));
     const form=element('form','adjust');
     const input=element('input');
@@ -73,8 +79,8 @@ const TimeUI = (() => {
     form.append(input,'분',apply);
     const save = value=>{
       row.manual ??= new Map();
-      if (value==null) row.manual.delete(item.place);
-      else row.manual.set(item.place,value);
+      if (value==null) row.manual.delete(key);
+      else row.manual.set(key,value);
       const previous=item.place;
       refresh(false);
       target=ranked.find(x=>x.place===previous) || ranked[0];
@@ -83,14 +89,14 @@ const TimeUI = (() => {
       $('#viewTimed').focus({preventScroll:true});
     };
     form.onsubmit=e=>{e.preventDefault();save(input.valueAsNumber);};
-    if (row.manual?.has(item.place)) {
+    if (row.manual?.has(key)) {
       const reset=element('button','text-action','자동으로');
       reset.type='button';
       reset.onclick=()=>save(null);
       form.append(reset);
     }
     const map=element('a','text-action','위치 확인');
-    map.href=urlOf(item.place);
+    map.href=urlOf(dest);
     map.rel='noreferrer';
     map.target='_blank';
     form.append(map);
@@ -152,10 +158,22 @@ const TimeUI = (() => {
     addRow('평균',ranked.map(item=>item.time ? Math.round(item.time.total/rows.length)+'분' : '미완성'));
     addRow('최장',ranked.map(item=>item.time ? item.time.worst+'분' : '미완성'));
     addRow('환승 합계',ranked.map(item=>item.time?.changes!=null ? item.time.changes+'회' : '미확인'));
-    if(rows.some(p=>p.ready!=null || p.until!=null)) {
+    const chosen=Planner.startAt();
+    if(chosen!=null || rows.some(p=>p.ready!=null || p.until!=null) || target.returns) {
       addRow('만날 시각',ranked.map(item=>{
-        const answer=Schedule.suggest(rows,item.legs);
+        const w=item.returns?.window;
+        if(w?.start!=null) return clock(w.start)+(w.assumed?' 가정':'');
+        const answer=Schedule.suggest(rows,item.legs,chosen);
         return answer.valid ? clock(answer.at) : answer.blocked.length ? '시간 필요' : '조율 필요';
+      }));
+    }
+    if(target.returns) {
+      addRow('함께할 시간',ranked.map(({returns:info})=>{
+        const w=info.window;
+        if(w.minutes==null) return w.status==='unknown'?'확인 필요':'조율 필요';
+        const cell=element('span','',duration(w.minutes));
+        if(w.shortfall!=null) cell.append(element('small',w.shortfall?'return-warning':'',w.shortfall?w.shortfall+'분 부족':'목표 충족'));
+        return cell;
       }));
     }
     matrix.append(table);

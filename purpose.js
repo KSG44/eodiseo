@@ -58,8 +58,8 @@ const Purpose = ((geo)=>{
       return {weight,note};
     }
 
-    return (items,type,order,arrivals)=>{
-      if(!items.length || !Object.hasOwn(labels,type)) return items.slice(0,3);
+    return (items,type,order,arrivals,limit=3)=>{
+      if(!items.length || !Object.hasOwn(labels,type)) return items.slice(0,limit);
       const first=items[0];
       const count=first.distances.length;
       // Bound the largest possible detour introduced by the purpose preference.
@@ -78,8 +78,8 @@ const Purpose = ((geo)=>{
         return {...item,purposeNote:note,score:cost(item)-weight};
       });
       const top=matches.sort((a,b)=>Number(!!a.conflict)-Number(!!b.conflict) ||
-        (order==='changes' && a.time.changes-b.time.changes) || a.score-b.score).slice(0,3);
-      return top.some(item=>item.purposeNote) ? top : items.slice(0,3);
+        (order==='changes' && a.time.changes-b.time.changes) || a.score-b.score).slice(0,limit);
+      return top.some(item=>item.purposeNote) ? top : items.slice(0,limit);
     };
   }
 

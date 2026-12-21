@@ -8,7 +8,7 @@ const Library=(()=>{
   const status=$('#libraryStatus');
   const panel=$('#libraryList');
   const form=$('#keepPlan');
-  let active='places', pending;
+  let active='places', pending, trips=[], dayTimer;
 
   function read() {
     let data;
@@ -21,8 +21,9 @@ const Library=(()=>{
     };
   }
   function write(data) {
-    try { localStorage.setItem(key,JSON.stringify(data));return true; }
-    catch { return false; }
+    try {localStorage.setItem(key,JSON.stringify(data));} catch {return false;}
+    todayStrip(data);
+    return true;
   }
 
   // Place indexes may move when the catalogue is updated. Never substitute a different place.
@@ -62,24 +63,100 @@ const Library=(()=>{
   }
 
   function archive(m) {
-    return {place:ref(m.place),date:m.when.value,at:m.at,count:m.count,stops:m.stops.map(ref)};
+    return {place:ref(m.place),date:m.when.value,at:m.at,count:m.count,stops:m.stops.map(ref),...Planner.details(m)};
+  }
+  function returnChoice(m) {
+    const select=$('#keepReturn');
+    select.replaceChildren(new Option('저장하지 않음',''));
+    trips=[];
+    const people=m?.final ? [{nick:'내 표',returnTrip:m.ownTrip}] : m?.people||[];
+    people.forEach(({returnTrip:trip,nick},i)=>{
+      if(!trip) return;
+      const {station,departure,buffer}=trip;
+      const manualMinutes=Homebound.manualTime(trip,Rendezvous.end(m));
+      const data={station:ref(places[station]),departure,buffer};
+      if(manualMinutes!=null) data.manualMinutes=manualMinutes;
+      select.add(new Option((nick||letter(i))+' · '+places[station].name+' '+TimeUI.clock(departure),String(trips.length)));
+      trips.push(data);
+    });
+    select.value='';
+    $('#returnChoice').hidden=!trips.length;
+  }
+  function localTrip(m,trip) {
+    if(!trip) return;
+    const hub=resolve(trip.station);
+    const {departure,buffer,manualMinutes}=trip;
+    const valid=n=>Number.isInteger(n) && n>=0 && n<1440;
+    if(!hub || !(hub.kind==='station'||hub.kind==='terminal'||groups.airport.includes(hub)) ||
+      !valid(departure) || !valid(buffer) || buffer>180) return;
+    const restored={station:hub.id,departure,buffer};
+    if(valid(manualMinutes)) restored.manualByStop=new Map([[Rendezvous.end(m).pinKey??Rendezvous.end(m).id,manualMinutes]]);
+    return restored;
   }
   function appointment(item) {
     const a=item.event;
     if(!a || !Rooms.dateValid(a.date) || !Number.isInteger(a.at) || a.at<0 || a.at>=1440 ||
       !Number.isInteger(a.count) || a.count<1 || a.count>8 || !Array.isArray(a.stops) || a.stops.length>6) return;
     const place=resolve(a.place), stops=decode(a.stops);
-    if(place && stops.length===a.stops.length) return {id:item.id,place,stops,when:{value:a.date},at:a.at,count:a.count,title:item.name};
+    if(!place || stops.length!==a.stops.length) return;
+    try {
+      const m=Planner.restoreDetails({id:item.id,place,stops,when:{value:a.date},at:a.at,count:a.count,title:item.name},a);
+      m.ownTrip=localTrip(m,a.ownTrip);
+      if(m.ownTrip) m.people=[{nick:'나',returnTrip:m.ownTrip}];
+      return m;
+    } catch { return; }
+  }
+  function todayStrip(data=read()) {
+    clearTimeout(dayTimer);
+    const date=TimeUI.today();
+    const strip=$('#todayStrip');
+    const today=data.plans.filter(p=>p.event?.date===date).map(appointment).filter(Boolean).sort((a,b)=>a.at-b.at);
+    strip.hidden=!today.length;
+    strip.replaceChildren();
+    for(const m of today) {
+      const open=button('',()=>Planner.archive(m),'today-button');
+      const info=element('span');
+      const title=element('strong','',m.title);
+      const where=[m.place.name,Rendezvous.label(m.place,m.point)].filter(Boolean).join(' · ');
+      info.append(title,element('small','',where));
+      open.append(element('b','','오늘 '+TimeUI.clock(m.at)),info);
+      open.insertAdjacentHTML('beforeend',icon('right'));
+      strip.append(open);
+    }
+    if(data.plans.some(p=>p.event?.date>=date)) {
+      const tomorrow=Date.parse(date+'T00:00:00+09:00')+86400000;
+      dayTimer=setTimeout(()=>todayStrip(),Math.max(1000,tomorrow-Date.now()));
+    }
+  }
+  function todayTrip(room) {
+    const s=room.state;
+    if(!s.host || s.kind!=='today') return;
+    let id;
+    try {id=Number(sessionStorage.getItem('eodiseo.today.'+room.id));} catch {return;}
+    const item=read().plans.find(p=>p.id===id);
+    const m=item && appointment(item);
+    if(m?.ownTrip && m.when.value===s.date && m.title===s.title &&
+      JSON.stringify(Planner.publicPlan(m))===JSON.stringify(Planner.publicPlan(Planner.confirmed(s)))) return m.ownTrip;
   }
   function eventSummary(m) {
     const lines=element('span','archive-summary');
     lines.append(element('strong','',m.when.value+' · '+TimeUI.clock(m.at)+' · '+m.place.name),
-      element('span','',[Rendezvous.label(m.place),...m.stops.map(p=>p.name)].filter(Boolean).join(' → ')));
+      element('span','',[Rendezvous.label(m.place,m.point),...m.stops.map(p=>p.name)].filter(Boolean).join(' → ')));
     return lines;
   }
   function archiveTools(m) {
     const options=element('div','archive-tools');
     options.append(element('strong','',m.title),eventSummary(m));
+    if(TimeUI.today()===m.when.value) {
+      const target=Rendezvous.start(m);
+      const link=element('a','today-route',target.pinKey?'핀까지 길찾기':m.place.name+' 길찾기');
+      link.href=Rendezvous.directions(target);
+      link.target='_blank';
+      link.rel='noreferrer';
+      link.insertAdjacentHTML('afterbegin',icon('map'));
+      options.append(link);
+    }
+    if(m.ownTrip) options.append(Homebound.report(Homebound.summary(m.people,m.when,Rendezvous.end(m)),m.at));
     if(document.documentElement.dataset.live==='true' && TimeUI.today()===m.when.value) {
       const open=button('오늘 모임 열기',()=>{
         if(Together.active()){
@@ -112,6 +189,7 @@ const Library=(()=>{
       caption='이 브라우저에 출발지와 교통편, 검색 조건'+(m?'과 약속 카드':'')+'를 저장해요. 다시 찾을 때 출발 시각은 새로 정할 수 있어요.';
       if(pending.origins.some(o=>!o.place)) caption+=' 지도에서 직접 고른 위치와 현재 위치는 저장하지 않아요.';
     }
+    returnChoice(m);
     $('#keepName').value=name;
     $('#keepHint').textContent=caption;
     if(m) $('#keepHint').prepend(eventSummary(m));
@@ -125,7 +203,10 @@ const Library=(()=>{
     const warn=text=>{$('#keepStatus').textContent=text;};
     if(!name) return warn('모임 이름을 입력해 주세요.');
     if(data.plans.length>=20) return warn('모임은 20개까지 보관할 수 있어요. 보관함에서 이전 모임을 정리해 주세요.');
-    data.plans.unshift({...pending,id:Date.now(),name});
+    const item={...pending,id:Date.now(),name};
+    const ownTrip=trips[$('#keepReturn').value];
+    if(item.event && ownTrip) item.event={...item.event,ownTrip};
+    data.plans.unshift(item);
     if(!write(data)) return warn('브라우저 저장소를 사용할 수 없어요.');
     $('#keepDialog').close();
     feedback('보관함의 모임에 저장했어요.');
@@ -253,9 +334,11 @@ const Library=(()=>{
     else notify(message);
   }
   function exportCalendar(m) {
-    const description=[urlOf(m.place),...m.stops.map((p,i)=>(i+1)+'. '+p.name+' '+urlOf(p))].join('\n');
-    const location=[m.place.name,Rendezvous.label(m.place)||address(m.place)].filter(Boolean).join(' · ');
-    const text=calendarFile({title:m.title,date:m.when.value,minute:m.at,description,location});
+    const description=[urlOf(Rendezvous.start(m)),...m.stops.map((p,i)=>(i+1)+'. '+p.name+' '+urlOf(p))].join('\n');
+    const location=[m.place.name,Rendezvous.label(m.place,m.point)||address(m.place)].filter(Boolean).join(' · ');
+    const finish=Planner.details(m).timing && Timeline.calculate(m).finish;
+    const duration=finish>m.at?finish-m.at:null;
+    const text=calendarFile({title:m.title,date:m.when.value,minute:m.at,duration,description,location});
     const link=element('a');
     link.href=URL.createObjectURL(new Blob([text],{type:'text/calendar;charset=utf-8'}));
     link.download='어디서볼까-'+m.when.value+'.ics';
@@ -263,7 +346,7 @@ const Library=(()=>{
     link.click();
     link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),45000);
-    feedback('캘린더 파일을 열어 약속을 추가하세요. 기본 일정은 1시간이에요.');
+    feedback('캘린더 파일을 열어 약속을 추가하세요. '+(duration?'예상 소요 시간은 '+TimeUI.duration(duration)+'입니다.':'기본 일정은 1시간이에요.'));
   }
   function cardTools(m,lobby=false) {
     const actions=element('div','library-actions');
@@ -279,7 +362,10 @@ const Library=(()=>{
     for(const b of tabs.children) b.onclick=()=>draw(b.dataset.page);
     $('#rememberCrew').onclick=()=>save();
     form.onsubmit=commit;
-    $('#keepDialog').onclose=()=>{pending=null;};
+    $('#keepDialog').onclose=()=>{pending=null;trips=[];};
+    todayStrip();
+    window.addEventListener('storage',e=>{if(!e.key || e.key===key) todayStrip();});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden) todayStrip();});
     const todayId=location.hash.match(/^#today=(\d+)$/)?.[1];
     if(todayId) {
       const item=read().plans.find(p=>p.id===Number(todayId));
@@ -297,5 +383,5 @@ const Library=(()=>{
       else notify('이 브라우저에서 저장한 모임을 찾지 못했어요.');
     }
   }
-  return {start,record,originTools,favorites,cardTools,archiveTools};
+  return {start,record,originTools,favorites,cardTools,archiveTools,todayTrip};
 })();

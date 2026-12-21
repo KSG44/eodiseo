@@ -42,8 +42,17 @@ const Itinerary=((geo)=>{
   }
 
   function render(body,model,next,showMap) {
-    const {place}=model;
+    let place=Rendezvous.start(model);
     const {button,input,pair,hint}=UI;
+    const arrival=element('p','hint');
+    arrival.setAttribute('role','status');
+    body.append(Rendezvous.editor(model,moved=>{
+      if(moved) update();
+      else if(model.point?.lat!=null) {
+        place=Rendezvous.start(model);
+        timeline.querySelector('.waypoint a').replaceWith(link(place,TimeUI.clock(model.at)+'에 만나요'));
+      }
+    }),arrival);
     const timeline=element('div','timeline');
     const info=element('div','course-info');
     const quick=button('가까운 순으로 정리',()=>{
@@ -81,7 +90,9 @@ const Itinerary=((geo)=>{
     const surroundings=element('div','surroundings');
     surroundings.append(heading,tabs,highlights,search,choices,hint('직선거리 기준이에요. 이름을 눌러 카카오맵에서 위치와 영업 여부를 확인하세요.'));
     const returns=element('div','return-plan');
-    body.append(timeline,info,controls,notice,returns,surroundings,make);
+    const summary=element('div','pace-total');
+    summary.setAttribute('role','status');
+    body.append(timeline,summary,info,controls,notice,returns,surroundings,make);
     function addStop(p,query) {
       if(model.stops.includes(p) || model.stops.length>=maxStops) return;
       model.stops.push(p);
@@ -93,7 +104,7 @@ const Itinerary=((geo)=>{
     function drawOptions() {
       const stops=model.stops;
       const origin=stops.at(-1)||place;
-      const exclude=[place,...stops];
+      const exclude=[model.place,...stops];
       const query=search.value.trim();
       for (const tab of tabs.children) tab.setAttribute('aria-pressed',String(!query && tab.dataset.key===kind));
       radius.hidden=!!query;
@@ -141,6 +152,11 @@ const Itinerary=((geo)=>{
     radius.onchange=search.oninput=drawOptions;
     function update(text='') {
       const stops=model.stops;
+      place=Rendezvous.start(model);
+      make.disabled=!model.ok;
+      arrival.hidden=!place.pinKey && model.ok;
+      arrival.classList.toggle('return-warning',!model.ok);
+      arrival.textContent=model.ok?'핀까지 오는 시간을 반영했어요.':'합류 시간을 다시 확인해야 해요. 위의 시간 조율에서 출발 시각과 경로를 확인하세요.';
       timeline.replaceChildren();
       [place,...stops].forEach((p,i)=>{
         const item=element('div','waypoint');
@@ -167,6 +183,7 @@ const Itinerary=((geo)=>{
         timeline.append(item);
       });
       if(text && model.people.some(p=>p.returnTrip)) model.onReturnChange?.();
+      Timeline.editor(model,timeline,summary);
       Homebound.planner(model,returns);
       quick.disabled=stops.length<2;
       info.textContent=stops.length ? '추가한 일정 '+stops.length+'/6 · 직선 합계 '+geo.describeDistance(length(place,stops)) :

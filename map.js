@@ -404,11 +404,11 @@ const EodiseoMap = (() => {
     else render();
   }
 
-  function pick(active, origin) {
+  function pick(active, origin, caption) {
     picking = active;
     pins.replaceChildren();
     markers = [];
-    target = active ? marker({ name: '여기서 출발' }, '#694af7', '') : null;
+    target = active ? marker({ name: caption }, '#694af7', '') : null;
     if (active && origin) Object.assign(camera, { lat: origin.lat, lon: origin.lon, zoom: 132 });
     measure();
     render();

@@ -142,6 +142,7 @@ async function verifyTravel({page, click, get, top, layout, choose, open}) {
   assert.equal(await get('#savedList strong').textContent(), '제주국제공항');
   await click('#savedList .save-place');
   await click('#bookmarks .close');
+  await click('#reset');
   await click('#region');
   await enterChoice('서울시');
   await click('#itinerary');
@@ -241,6 +242,23 @@ async function verify(engine, width, height) {
     };
     assert.equal(await get('#base').evaluate(mapReady), true, '지도와 한강');
     if (width < 760) {
+      await page.setViewportSize({width:360, height:640});
+      const visibleWithoutScrolling = async selector => {
+        assert.ok(await get(selector).evaluate(el => {
+          const box = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+          return scrollY===0 && box.top>=0 && box.bottom<=innerHeight && el.contains(hit);
+        }), selector+' must fit the first screen');
+      };
+      for (const selector of ['#reset','#exampleTrip','#fields input[aria-label="A 출발지"]','#add','#editor [data-key=station]','#submit'])
+        await visibleWithoutScrolling(selector);
+      await click('#exampleTrip');
+      assert.equal(await top(),'서울역');
+      assert.match(await get('.selected .longest').textContent(),/최장 약/);
+      for (const selector of ['#explanation','.selected .rank','.selected .place-summary strong','.selected .longest','.reason','.selected .actions a','#openPlanner'])
+        await visibleWithoutScrolling(selector);
+      await layout();
+      await open();
       await page.setViewportSize({width:375, height:667});
       assert.equal(await get('#submit').evaluate(el => {
         const box = el.getBoundingClientRect();
@@ -250,6 +268,9 @@ async function verify(engine, width, height) {
       await page.setViewportSize({width,height});
       await page.waitForFunction(mapReady, await get('#base').elementHandle());
     }
+    assert.deepEqual(await get('#fields input').evaluateAll(inputs => inputs.map(i => i.value)), ['', '']);
+    assert.equal(await get('.map-pin').count(), 0);
+    await click('#reset');
     assert.deepEqual(await get('#fields input').evaluateAll(inputs => inputs.map(i => i.value)), ['홍대입구역', '청량리역', '강남역']);
     assert.equal(await get('.destination .pin-text').textContent(), '이태원역');
     assert.equal(await get('.map-pin').count(), 4);
@@ -297,6 +318,7 @@ async function verify(engine, width, height) {
       localStorage.removeItem('eodiseo.bookmarks.v1');
     });
     await open();
+    await click('#reset');
     assert.equal(await get('.brand').textContent(), '어디서볼까');
     await click('#saved');
     assert.equal(await get('#savedList strong').textContent(), '이태원역');

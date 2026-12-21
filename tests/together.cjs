@@ -252,6 +252,7 @@ async function personal(browser){
 
 async function ranking(browser){
   const page=await open(browser,file,320);
+  await page.click('#reset');
   await page.click('#submit');
   await page.click('#compareTimes');
   await page.locator('.leg').first().click();

@@ -14,15 +14,16 @@ const Travel=require('./travel.js');
 function catalogForRooms(){
   const packed=fs.readFileSync(path.join(__dirname,'data/places.js'),'utf8').split('"')[1];
   const data=JSON.parse(gunzipSync(Buffer.from(packed,'base64')));
-  const kinds=[],areas=[],airports=[];
+  const kinds=[],areas=[],airports=[],coordinates=[];
   for(const [kind,group] of Object.entries(data.groups)){
-    for(const [name,,,a] of group) {
+    for(const [name,x,y,a] of group) {
+      coordinates.push(x,y);
       if(kind==='site' && Travel.airports.includes(name)) airports.push(kinds.length);
       kinds.push(kind);
       areas.push(data.areas[a]);
     }
   }
-  return {kinds,areas,airports,regions:Travel.regions(data.areas)};
+  return {kinds,areas,airports,coordinates,regions:Travel.regions(data.areas)};
 }
 
 const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');

@@ -48,7 +48,29 @@ const Rooms = (() => {
     return {ready,until};
   }
   function onDate(person,date) {
-    return person.windows ? person.windows.find(w=>w.date===date) : person;
+    if(!person?.windows) return person??undefined;
+    const slot=person.windows.find(w=>w.date===date);
+    if(!slot) return;
+    const {mode,arrival,returnTrip}=slot.transport??person;
+    return {...slot,mode,arrival,returnTrip};
+  }
+  function transport(input,catalog) {
+    check(input && typeof input==='object' && !Array.isArray(input),'교통편을 다시 확인해 주세요.');
+    const trip={};
+    if (input.mode!==undefined && input.mode!=='') {
+      check(modes.includes(input.mode));
+      trip.mode=input.mode;
+      trip.arrival=placeId(input.arrival,catalog,[input.mode==='항공'?'site':input.mode==='버스'?'terminal':'station']);
+      if (input.mode==='항공') check(catalog.airports.includes(trip.arrival));
+    } else check(input.arrival==null);
+    if(input.returnTrip!=null) {
+      const {station,departure,buffer}=input.returnTrip;
+      placeId(station,catalog,['station','terminal','site']);
+      if(catalog.kinds[station]==='site') check(catalog.airports?.includes(station),'귀가편 출발지를 다시 골라 주세요.');
+      check(Number.isInteger(buffer) && buffer>=0 && buffer<=180,'탑승 여유 시간은 0~180분으로 입력해 주세요.');
+      trip.returnTrip={station,departure:minute(departure),buffer};
+    }
+    return trip;
   }
   function member(input,catalog,dates) {
     check(!!input);
@@ -58,27 +80,17 @@ const Rooms = (() => {
       person.windows=[];
       for(const {date} of dates) {
         const entry=input.windows.find(w=>w?.date===date);
-        if(entry) person.windows.push({date,...availability(entry)});
+        if(!entry) continue;
+        const slot={date,...availability(entry)};
+        if(entry.transport!==undefined) slot.transport=transport(entry.transport,catalog);
+        person.windows.push(slot);
       }
       check(person.windows.length===input.windows.length,'후보 날짜마다 한 번씩만 입력해 주세요.');
     } else {
       check(input.windows===undefined);
       Object.assign(person,availability(input));
     }
-    if (input.mode) {
-      check(modes.includes(input.mode));
-      person.mode=input.mode;
-      person.arrival=placeId(input.arrival,catalog,[input.mode==='항공'?'site':input.mode==='버스'?'terminal':'station']);
-      if (input.mode==='항공') check(catalog.airports.includes(person.arrival));
-    }
-    if(input.returnTrip!=null) {
-      const {station,departure,buffer}=input.returnTrip;
-      placeId(station,catalog,['station','terminal','site']);
-      if(catalog.kinds[station]==='site') check(catalog.airports?.includes(station),'귀가편 출발지를 다시 골라 주세요.');
-      check(Number.isInteger(buffer) && buffer>=0 && buffer<=180,'탑승 여유 시간은 0~180분으로 입력해 주세요.');
-      person.returnTrip={station,departure:minute(departure),buffer};
-    }
-    return person;
+    return Object.assign(person,transport(input,catalog));
   }
   function proposal(input,catalog,region) {
     check(input);
@@ -100,12 +112,43 @@ const Rooms = (() => {
     check(new Set(result.map(c=>c.place)).size===result.length);
     return result;
   }
+  function details(input,count,center) {
+    const extra={};
+    if(input.point!==undefined) {
+      const {label,lat,lon}=input.point||{};
+      const point={label:text(label,40)};
+      if(lat!==undefined || lon!==undefined) {
+        check(Number.isFinite(lat) && Number.isFinite(lon) && lat>=33 && lat<=39 && lon>=124 && lon<=132,
+          '지도에 찍은 지점을 확인해 주세요.');
+        point.lat=+lat.toFixed(6);
+        point.lon=+lon.toFixed(6);
+        const geo=typeof module==='undefined'?Meet:require('./meet.js');
+        check(center && geo.distance(center,point)<=2,'약속 장소에서 2km 이내에 핀을 찍어 주세요.');
+      }
+      extra.point=point;
+    }
+    if(input.timing!==undefined) {
+      const t=input.timing;
+      check(Array.isArray(t?.stays) && t.stays.length===count &&
+        Array.isArray(t.rides) && t.rides.length===count-1,'일정과 이동 구간을 확인해 주세요.');
+      const duration=n=>{
+        check(Number.isInteger(n) && n>=0 && n<1440,'일정 시간은 0~1439분으로 입력하세요.');
+        return n;
+      };
+      extra.timing={stays:Array.from(t.stays,duration),rides:Array.from(t.rides,n=>n===null?null:duration(n))};
+    }
+    if(input.holiday===true) extra.holiday=true;
+    return extra;
+  }
   function finalPlan(input,catalog,region) {
     const final=proposal(input,catalog,region);
     check(final.at!=null && Array.isArray(input.stops) && input.stops.length<=6);
     const stops=input.stops.map(id=>placeId(id,catalog));
     check(new Set([...stops,final.place]).size===stops.length+1);
-    return {...final,stops};
+    const i=final.place*2;
+    const xy=catalog.coordinates;
+    const center=xy ? {lon:(12700000+xy[i])/100000,lat:(3700000+xy[i+1])/100000} : catalog.places?.[final.place];
+    return {...final,stops,...details(input,stops.length+1,center)};
   }
   function create(settings,owner,host,catalog,now=Date.now()) {
     if(settings?.kind==='today') {
@@ -252,6 +295,6 @@ const Rooms = (() => {
       choices:room.choices,counts:room.choices.map(c=>[...room.votes.values()].filter(id=>id===c.place).length),
       mine:room.votes.get(user)??null,final:room.final};
   }
-  return {create,view,act,check,config,member,onDate,candidates,finalPlan,dateValid,modes,koreaDay};
+  return {create,view,act,check,config,member,onDate,candidates,details,finalPlan,dateValid,modes,koreaDay};
 })();
 if (typeof module!=='undefined') module.exports=Rooms;

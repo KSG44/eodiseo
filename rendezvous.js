@@ -38,9 +38,15 @@ const Rendezvous=(()=>{
   function point(place){
     return place.kind==='station' && place.area?.startsWith('서울 ') ? points.get(place.name) : null;
   }
-  function label(place){
-    return point(place)?.label||'';
+  function label(place,spot){
+    return spot?.label||point(place)?.label||'';
   }
+  function target(place,spot){
+    if(!Number.isFinite(spot?.lat) || !Number.isFinite(spot?.lon)) return place;
+    return {...place,name:spot.label,lat:spot.lat,lon:spot.lon,pinKey:place.id+'@'+spot.lat+','+spot.lon};
+  }
+  const start=m=>target(m.place,m.point);
+  const end=m=>m.stops.at(-1)||start(m);
   function directions(place){
     return 'https://map.kakao.com/link/to/'+encodeURIComponent(place.name)+','+place.lat+','+place.lon;
   }
@@ -52,20 +58,93 @@ const Rendezvous=(()=>{
     a.insertAdjacentHTML('beforeend',icon('open'));
     return a;
   }
-  function render(place){
-    const info=point(place);
+  function editor(model,update){
+    const {place}=model;
+    const suggested=label(place);
+    const fallback='지도에 찍은 지점';
+    const panel=element('section','spot-editor');
+    const header=element('div','spot-heading');
+    const title=element('label','','만날 지점');
+    title.htmlFor='spotLabel';
+    const input=UI.input('spotLabel','text',model.point?.label||'',40);
+    input.placeholder='예) 개찰구 밖 안내판 앞';
+    let pin=target(place,model.point)!==place ? {lat:model.point.lat,lon:model.point.lon} : null;
+    const reset=UI.button('초기화',()=>{
+      choose('',null);
+      input.focus();
+    },'text-action');
+    reset.id='clearSpot';
+    const map=UI.button('',()=>{
+      const dialog=$('#planner');
+      const scroll=dialog.scrollTop;
+      dialog.close();
+      pick(null,{place,origin:target(place,model.point),finish(coords){
+        if(coords) choose(input.value.trim()||fallback,coords);
+        dialog.showModal();
+        dialog.scrollTop=scroll;
+        map.focus({preventScroll:true});
+      }});
+    });
+    map.id='pickSpot';
+    const line=element('div','spot-input');
+    line.append(input,map);
+    header.append(title,reset);
+    panel.append(header,line);
+    let use;
+    if(suggested){
+      use=UI.button('추천 · '+suggested,()=>choose(suggested,null),'spot-suggestion');
+      use.id='recommendedSpot';
+      panel.append(use);
+    }
+    const note=UI.hint('');
+    note.id='spotNote';
+    note.setAttribute('role','status');
+    input.setAttribute('aria-describedby',note.id);
+    panel.append(note);
+    function describe(moved){
+      reset.disabled=!model.point;
+      use?.setAttribute('aria-pressed',String(!pin && model.point?.label===suggested));
+      if(!moved) return;
+      map.innerHTML=icon('pin')+(pin?'핀 이동':'핀 찍기');
+      note.textContent=pin ? '직접 찍은 핀 · '+place.name+' 중심에서 '+Meet.describeDistance(Meet.distance(place,pin)) :
+        '지도에는 '+place.name+' 중심이 표시돼요. 핀은 2km 안에서 찍을 수 있어요.';
+    }
+    function choose(value,coords){
+      const moved=coords!==pin;
+      pin=coords;
+      input.value=value;
+      save(moved);
+    }
+    function save(moved){
+      const name=input.value.trim();
+      model.point=pin ? {...pin,label:name||fallback} : name ? {label:name} : undefined;
+      model.onPointChange?.(model.point,moved);
+      describe(moved);
+      update(moved);
+    }
+    input.oninput=()=>save(false);
+    describe(true);
+    return panel;
+  }
+  function render(place,spot){
+    const meeting=label(place,spot);
+    const location=target(place,spot);
+    const pinned=location!==place;
+    const suggested=point(place);
+    const info=!pinned && meeting===suggested?.label ? suggested : null;
     const panel=element('details','rendezvous');
     const summary=element('summary');
     summary.innerHTML=icon('pin');
     const title=element('span');
-    if(info) title.append(element('small','','추천 만남 지점'));
-    title.append(element('b','',info?.label||'길찾기와 주변 카페'));
+    if(meeting) title.append(element('small','',pinned?'직접 찍은 핀':spot?'만날 지점':'추천 만남 지점'));
+    title.append(element('b','',meeting||'길찾기와 주변 카페'));
     summary.append(title);
     summary.insertAdjacentHTML('beforeend',icon('down'));
     panel.append(summary);
     panel.ontoggle=()=>{
       if(!panel.open || panel.childElementCount>1) return;
       const content=element('div','point-content');
+      if(meeting && !pinned) content.append(element('p','','지도와 길찾기는 '+place.name+' 중심 기준이에요.'));
       if(info){
         const sources=element('div','point-sources');
         sources.append(link('위치 안내',info.source));
@@ -81,9 +160,9 @@ const Rendezvous=(()=>{
       const actions=element('div','point-actions');
       const feedback=element('div','point-feedback');
       feedback.setAttribute('role','status');
-      const destination=info?place.name+' · '+info.label:place.name+' · '+address(place);
+      const destination=place.name+' · '+(meeting||address(place));
       const copy=UI.button('위치 복사',async()=>{
-        const message=destination+'\n'+urlOf(place);
+        const message=destination+'\n'+urlOf(location);
         try{
           await navigator.clipboard.writeText(message);
           feedback.textContent='만날 위치와 지도 링크를 복사했어요.';
@@ -98,9 +177,9 @@ const Rendezvous=(()=>{
         }
       },'point-copy');
       copy.insertAdjacentHTML('afterbegin',icon('copy'));
-      actions.append(link(info?'역까지 길찾기':'길찾기',directions(place)),copy);
+      actions.append(link(pinned?'핀까지 길찾기':info?'역까지 길찾기':'길찾기',directions(location)),copy);
       content.append(actions,feedback);
-      const cafes=Itinerary.nearby(groups.cafe,place,[place],0.5).slice(0,2);
+      const cafes=Itinerary.nearby(groups.cafe,location,[place],0.5).slice(0,2);
       if(cafes.length){
         content.append(element('strong','','근처 카페 · 직선거리'));
         for(const {place:cafe,distance} of cafes){
@@ -115,6 +194,6 @@ const Rendezvous=(()=>{
     };
     return panel;
   }
-  return {label,render,directions};
+  return {label,target,start,end,editor,render,directions};
 })();
 if(typeof module!=='undefined') module.exports=Rendezvous;

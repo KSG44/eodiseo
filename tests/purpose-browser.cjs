@@ -18,6 +18,7 @@ const {labels}=require('../purpose.js');
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
     await page.waitForSelector('#submit:enabled');
+    await page.click('#reset');
     await page.selectOption('#purpose','shopping');
     await page.click('#submit');
     assert.equal(await page.inputValue('#purpose'),'shopping');

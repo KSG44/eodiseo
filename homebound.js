@@ -1,7 +1,12 @@
 'use strict';
 
-const Homebound=(()=>{
+const Homebound=((schedule)=>{
   const routes=new WeakMap();
+  const stopKey=stop=>stop.pinKey??stop.id;
+  function manualTime(trip,stop) {
+    const key=stopKey(stop);
+    return trip?.manualByStop?.get(key)??(trip?.manualFrom===key?trip.manualMinutes:undefined);
+  }
   function lookup(trip,when) {
     const key=[trip.station,trip.departure,trip.buffer,when.value,when.holiday].join('/');
     if(routes.get(trip)?.key!==key) {
@@ -14,8 +19,8 @@ const Homebound=(()=>{
     let latest=null, missing=false, short=false;
     people.forEach(({nick,returnTrip:trip},i)=>{
       if(!trip) return;
-      const leg=trip.manualFrom===stop.id && trip.manualMinutes!=null
-        ? {mode:'manual',minutes:trip.manualMinutes} : find(trip,when)(stop);
+      const minutes=manualTime(trip,stop);
+      const leg=minutes!=null ? {mode:'manual',minutes} : find(trip,when)(stop);
       const leave=leg ? trip.departure-trip.buffer-leg.minutes : null;
       entries.push({nick,i,trip,leg,leave});
       if(leave==null) missing=true;
@@ -24,17 +29,30 @@ const Homebound=(()=>{
         if(leave<(trip.endAt??0)) short=true;
       }
     });
-    return entries.length?{entries,stop,latest,missing,short,endAt:entries[0].trip.endAt}:null;
+    if(!entries.length) return null;
+    const {endAt,wantedMinutes}=entries[0].trip;
+    return {entries,stop,latest,missing,short,endAt,wantedMinutes};
   }
 
-  function rank(items,people,when,lastStop,find=lookup) {
+  function rank(items,people,when,lastStop,find=lookup,startAt) {
     if(!people.some(p=>p.returnTrip)) return items;
     const options=items.map(item=>{
       const stop=typeof lastStop==='function'?lastStop(item.place):lastStop;
-      return {...item,returns:summary(people,when,stop||item.place,find)};
+      const returns=summary(people,when,stop||item.place,find);
+      const answer=schedule.suggest(people,item.legs||[],startAt?.(item.place));
+      returns.window=schedule.window(answer,returns);
+      return {...item,returns};
     });
-    if(options[0]?.returns.endAt==null) return options;
-    const score=item=>item.returns.short?2:item.returns.missing?1:0;
+    const goal=options[0]?.returns;
+    if(!goal?.wantedMinutes && goal?.endAt==null) return options;
+    const score=({returns:r})=>{
+      if(!goal.wantedMinutes) return r.short?2:r.missing?1:0;
+      const w=r.window;
+      if(w.status==='conflict') return 1441;
+      if(w.status==='unknown') return 1440;
+      if(r.endAt==null) return w.shortfall;
+      return Math.max(w.shortfall,r.endAt-w.end,w.start-r.endAt);
+    };
     return options.sort((a,b)=>Number(!!a.conflict)-Number(!!b.conflict)||score(a)-score(b));
   }
 
@@ -42,13 +60,32 @@ const Homebound=(()=>{
     if(minute==null) return '시간 확인 필요';
     return minute<0 ? '당일 출발 어려움' : TimeUI.clock(minute)+'까지 출발';
   }
+  function spanLabel(w) {
+    if(w.status==='unknown') return '함께할 시간 · 이동 경로 확인 필요';
+    if(w.status==='conflict') return '합류 또는 귀가 시간 조정 필요';
+    const goal=w.shortfall==null?'':w.shortfall?' · '+w.shortfall+'분 부족':' · 목표 충족';
+    return '함께 '+TimeUI.duration(w.minutes)+goal;
+  }
   function compact(info) {
+    if(info.window && info.wantedMinutes) {
+      const w=info.window;
+      return spanLabel(w)+(w.assumed && w.minutes!=null?' ('+TimeUI.clock(w.start)+' 가정)':'');
+    }
     return info.missing ? '귀가 이동 시간 확인 필요' :
       '귀가 · '+deadline(info.latest)+(info.short && info.endAt!=null?' · '+(info.endAt-info.latest)+'분 부족':'');
   }
-  function report(info,at=null) {
+  function report(info,at=null,answer=null) {
     const {clock}=TimeUI;
     const wrap=element('section','return-report');
+    const w=answer?schedule.window(answer,info):info.window;
+    if(w) {
+      const panel=element('div','shared-time');
+      panel.append(element('strong',w.status==='ok'?'':'return-warning',spanLabel(w)));
+      const range=w.minutes==null?'':clock(w.start)+(w.assumed?' 시작 가정':'')+' ~ '+clock(w.end)+' · ';
+      panel.append(element('p','',range+'귀가편 '+w.known+'/'+w.total+'명 반영'));
+      if(w.status==='unknown' && !info.missing) panel.append(element('p','','합류까지 걸리는 시간을 직접 입력해 주세요.'));
+      wrap.append(panel);
+    }
     const heading=element('strong','','귀가 · '+info.stop.name+'에서 출발');
     wrap.append(heading);
     const end=info.endAt;
@@ -77,15 +114,30 @@ const Homebound=(()=>{
 
   function result(item,list) {
     const info=item.returns;
-    const wrap=report(info);
-    const options=list.filter(other=>!other.conflict && !other.returns.missing && other.returns.latest>=0 &&
-      (info.missing || other.returns.latest>info.latest));
-    const best=options.sort((a,b)=>b.returns.latest-a.returns.latest)[0];
-    if(best) {
-      const label=best.place.name+' · '+deadline(best.returns.latest);
-      const b=UI.button(label,()=>selectResult(list.indexOf(best)),'return-alternative');
+    const current=info.window;
+    const wrap=report(info,current.start);
+    const byTime=!!info.wantedMinutes;
+    const value=({returns:r})=>byTime?r.window.minutes:r.missing?null:r.latest;
+    const candidates=list.filter(o=>o!==item && !o.conflict && value(o)!=null && value(o)>=0 &&
+      (!byTime || o.returns.window.assumed===current.assumed));
+    const best=candidates.sort((a,b)=>value(b)-value(a))[0];
+    if(best && (value(item)==null || value(best)>value(item))) {
+      let description=info.missing?'귀가 시간을 확인할 수 있는 후보':'더 늦게 출발할 수 있는 후보';
+      let text=deadline(best.returns.latest);
+      if(byTime) {
+        const later=best.returns.window.start-current.start;
+        description=current.minutes==null?'함께할 시간을 확인할 수 있는 후보':
+          later>0?later+'분 늦게 모여도 더 오래 만날 수 있어요.':'더 오래 만날 수 있는 후보';
+        text=current.minutes==null?spanLabel(best.returns.window):TimeUI.duration(value(best)-current.minutes)+' 더 함께';
+      }
+      const b=UI.button(best.place.name+' · '+text,()=>selectResult(list.indexOf(best)),'return-alternative');
       b.insertAdjacentHTML('beforeend',icon('right'));
-      wrap.append(element('p','',info.missing?'귀가 시간을 확인할 수 있는 후보':'더 늦게 출발할 수 있는 후보'),b);
+      wrap.append(element('p','',description),b);
+    } else if(byTime && best && current.minutes>value(best)) {
+      const delta=current.start-best.returns.window.start;
+      const gain=TimeUI.duration(current.minutes-value(best));
+      const comparison=delta>0?delta+'분 늦게 모여도 ':'';
+      wrap.querySelector('.shared-time').append(element('p','',best.place.name+'보다 '+comparison+gain+' 더 함께할 수 있어요.'));
     }
     wrap.append(UI.button('귀가 조건 수정',editResult,'text-action'));
     return wrap;
@@ -137,7 +189,7 @@ const Homebound=(()=>{
       departure.disabled=buffer.disabled=locked;
       details.append(station.wrap,pair(field('표에 적힌 출발 시각',departure),field('탑승 여유(분)',buffer)));
       if(stop) {
-        manual=number(id+'Minutes',trip?.manualFrom===stop.id?trip.manualMinutes:'',1439);
+        manual=number(id+'Minutes',manualTime(trip,stop)??'',1439);
         manual.placeholder='비워 두면 자동 계산';
         details.append(field(stop.name+'에서 이동 시간(분) · 선택',manual));
         for(const event of ['input','change']) query.addEventListener(event,()=>{manual.value='';});
@@ -154,13 +206,14 @@ const Homebound=(()=>{
       const next={station:target.id,departure:departure.valueAsNumber/60000,buffer:buffer.valueAsNumber};
       if(manual) {
         if(!manual.validity.valid) throw Error('직접 확인한 이동 시간은 0~1439분으로 입력하세요.');
-        if(manual.value) {
-          next.manualFrom=stop.id;
-          next.manualMinutes=manual.valueAsNumber;
-        } else if(trip?.station===next.station && trip.manualFrom!==stop.id && trip.manualMinutes!=null) {
-          next.manualFrom=trip.manualFrom;
-          next.manualMinutes=trip.manualMinutes;
+        const times=new Map();
+        if(trip?.station===next.station) {
+          if(trip.manualMinutes!=null) times.set(trip.manualFrom,trip.manualMinutes);
+          for(const [key,value] of trip.manualByStop||[]) times.set(key,value);
         }
+        if(manual.value) times.set(stopKey(stop),manual.valueAsNumber);
+        else times.delete(stopKey(stop));
+        if(times.size) next.manualByStop=times;
       }
       return next;
     }
@@ -172,8 +225,13 @@ const Homebound=(()=>{
     const body=$('#returnBody');
     const end=people.find(p=>p.returnTrip?.endAt!=null)?.returnTrip.endAt;
     const endAt=UI.input('returnEnd','time',end==null?'':TimeUI.clock(end));
+    const wanted=number('wantedMinutes',people.find(p=>p.returnTrip)?.returnTrip.wantedMinutes,1439);
+    wanted.min='1';
+    wanted.placeholder='예시 120';
     const note=UI.hint(when.value+' · '+stop.name+'에서 출발해요. 일정이 바뀌면 마지막 장소에서 다시 계산해요.');
-    body.replaceChildren(note,UI.field('희망하는 모임 종료 시각 · 선택',endAt));
+    const endField=UI.field('희망 종료 시각',endAt);
+    body.replaceChildren(note,people.length>1?UI.pair(UI.field('함께할 시간(분)',wanted),endField):endField);
+    if(people.length>1) body.append(UI.hint('둘 다 선택 사항이에요. 귀가편을 비워 둔 사람은 시간 제한 없이 계산해요.'));
     const controls=people.map((person,i)=>{
       if(locked && !person.returnTrip) return null;
       const label=(person.nick||letter(i))+' · '+person.place.name;
@@ -184,13 +242,16 @@ const Homebound=(()=>{
     body.append(UI.hint('공개 시간표와 거리 등으로 계산한 예상 시각이에요. 실제 운행과 역 안 이동 시간을 확인하세요. 귀가 정보는 약속 카드에 담지 않아요.'));
     const status=$('#returnStatus');
     status.textContent='';
+    body.oninput=()=>{status.textContent='';};
     $('#applyReturn').onclick=()=>{
       try {
         if(!endAt.validity.valid) throw Error('희망 종료 시각을 확인하세요.');
+        if(!wanted.validity.valid) throw Error('함께할 시간은 1~1439분으로 입력하세요.');
         const trips=controls.map(control=>control?.read());
-        if(endAt.value && !trips.some(Boolean)) throw Error('귀가할 사람을 선택하거나 희망 종료 시각을 지워 주세요.');
+        if((endAt.value || wanted.value) && !trips.some(Boolean)) throw Error('귀가편을 선택하거나 희망 시간을 지워 주세요.');
         trips.forEach((trip,i)=>{
           if(trip && endAt.value) trip.endAt=endAt.valueAsNumber/60000;
+          if(trip && wanted.value) trip.wantedMinutes=wanted.valueAsNumber;
           people[i].returnTrip=trip;
         });
         dialog.close();
@@ -206,15 +267,16 @@ const Homebound=(()=>{
 
   function planner(model,wrap) {
     const {people,when,confirm,at}=model;
-    const stop=model.stops.at(-1)||model.place;
+    const stop=Rendezvous.end(model);
     const info=summary(people,when,stop);
     wrap.replaceChildren();
     wrap.hidden=!!confirm && !info;
-    if(info) wrap.append(report(info,at));
+    if(info) wrap.append(report(info,at,model.answer));
     if(!wrap.hidden) {
       const b=UI.button(info?'귀가 조건 수정':'귀가 시간 확인',()=>{
         open(people,stop,when,()=>{
           model.onReturnChange?.();
+          model.onTimingChange?.();
           planner(model,wrap);
         },!!confirm);
       },'text-action');
@@ -222,6 +284,6 @@ const Homebound=(()=>{
       wrap.append(b);
     }
   }
-  return {editor,open,summary,rank,compact,report,result,editResult,planner};
-})();
+  return {manualTime,editor,open,summary,rank,compact,report,result,editResult,planner};
+})(typeof module==='undefined'?Schedule:require('./schedule.js'));
 if(typeof module!=='undefined') module.exports=Homebound;
