@@ -13,7 +13,7 @@
 
 ## 로컬에서 모임 하나 열기
 
-저장소 루트에서 실행합니다. 기본 서버와 단위 테스트에는 Node.js 외의 패키지가 필요하지 않습니다. 기본 검사에는 Node.js 26을 사용했습니다.
+저장소 루트에서 실행합니다. 기본 서버와 단위 테스트에는 Node.js 외의 패키지가 필요하지 않습니다. 기본 검사에는 Node.js 26을 사용했습니다. Worker 저장소 테스트는 Node.js에 내장된 `node:sqlite`로 메모리 DB를 엽니다.
 
 ```sh
 node server.cjs
@@ -50,16 +50,32 @@ node server.cjs --lan
 | 입력, 장소 검색, 지도 표시 | [app.js](../app.js) · [chooser.js](../chooser.js) · [map.js](../map.js) · [style.css](../style.css) |
 | 거리와 지역, 약속 목적 | [meet.js](../meet.js) · [travel.js](../travel.js) · [purpose.js](../purpose.js) |
 | 전철과 시간 비교, 날짜별 가능 시간 | [transit.js](../transit.js) · [timing.js](../timing.js) · [schedule.js](../schedule.js) · [dates.js](../dates.js) |
-| 초대, 역할, 투표, 확정 | [together.js](../together.js) · [room.js](../room.js) · [room-access.cjs](../room-access.cjs) |
+| 모임 화면과 투표 | [together.js](../together.js) · [ballot.js](../ballot.js) |
+| 생성 확인과 자동 조회 | [room-challenge.js](../room-challenge.js) · [room-sync.js](../room-sync.js) |
+| 권한과 모임 상태 변경 | [room.js](../room.js) · [room-access.cjs](../room-access.cjs) |
 | 일정 편집, 자동 코스, 중간 합류 | [planner.js](../planner.js) · [itinerary.js](../itinerary.js) · [course.js](../course.js) · [timeline.js](../timeline.js) |
 | 만남 지점, 출발과 귀가 | [rendezvous.js](../rendezvous.js) · [departure.js](../departure.js) · [homebound.js](../homebound.js) |
 | 카드, 보관함, 캘린더, 정산 | [card.js](../card.js) · [library.js](../library.js) · [calendar.js](../calendar.js) · [settlement.js](../settlement.js) |
 | 설치와 오프라인 지도 | [install.js](../install.js) · [service-worker.js](../service-worker.js) · [tools/offline.cjs](../tools/offline.cjs) |
 | HTTP 처리와 저장 | [server.cjs](../server.cjs) · [worker.mjs](../worker.mjs) · [protection.mjs](../protection.mjs) |
 
+### 검색과 경로 재사용
+
+- [meet.js](../meet.js)는 장소 목록별로 검색어 색인을 유지하고 초성과 도로명은 해당 조건으로 검색할 때 계산합니다.
+- [transit.js](../transit.js)는 일반 경로와 시간표 경로를 각각 최대 8개까지 재사용합니다. 출발 시각, 운행일, 방향이 다르면 해당 조건에 맞는 경로를 찾습니다.
+- [library.js](../library.js)는 오늘의 약속별로 계산한 동선을 보관합니다. 시각이 바뀌면 진행 상태를 다시 판단하고, 약속을 수정하면 그 일정만 다시 계산합니다.
+
+### 이동 범위와 당일 일정
+
+- [reach.js](../reach.js)는 후보별 이동 시간을 한 번 구한 뒤 한도 변경 시 재사용합니다. [crews.js](../crews.js)는 사용자가 선택한 단골 정보만 기존 보관함의 약속에 덧붙입니다.
+- [day.js](../day.js)는 한국 시각과 일정으로 현재 순서를 계산합니다. 링크 모임에서 방장이 직접 순서를 선택하면 `advance`가 적용되며 `step: null`은 자동 진행으로 복귀합니다.
+- [backup.js](../backup.js)는 당일 일정에서 이미 머문 시간을 보존합니다. 적용할 때 분 단위 시각이 바뀌었으면 미리보기를 다시 계산합니다. 서버에는 변경 사유와 공개 일정만 전달합니다.
+- 방장만 `replan`과 `advance`를 실행할 수 있습니다. 일정이나 참여자 구성이 바뀔 때 `planRevision`을 갱신합니다. 이후 이동 상태나 준비물만 변경됐다면 이전에 열어 둔 일정도 적용할 수 있습니다. 기존 모임에 이 값이 없으면 현재 버전을 기준으로 검사합니다. 같은 일정을 서로 다르게 고치면 두 번째 요청에 409를 반환합니다.
+- [settlement.js](../settlement.js)는 결제액과 부담액의 차이에 실제 송금을 반영합니다. [receipt.js](../receipt.js)는 저장 요청이 있을 때만 이름, 예산, 지출과 송금 내역을 `eodiseo.bills.v1`에 기록합니다. 준비물 및 모임 식별자는 제외합니다. 확정된 모임에서는 참여자에게만 좌석 순서에 맞춘 `memberIds`를 보냅니다. 각 번호는 모임 안에서 유지되며 같은 이름으로 다시 참여해도 새 번호를 씁니다. 참여 전 카드의 개인용 정산은 참여 후 정산과 분리합니다.
+
 ### 투표 한 표가 반영되는 과정
 
-1. [together.js](../together.js)가 선택한 후보와 투표 회차를 모아 링크 모임이면 `POST /api/room`으로 보냅니다. 이미 선택한 후보를 다시 누르면 전송을 생략합니다.
+1. [together.js](../together.js)가 선택한 후보와 투표 회차를 모아 링크 모임이면 `POST /api/room`으로 보냅니다. 한 곳 투표는 선택한 장소 ID를, 스마트 투표는 후보 순서대로 적은 선호도 배열을 한 번에 보냅니다. 기존 응답과 같으면 전송을 생략합니다.
 2. [server.cjs](../server.cjs)와 [worker.mjs](../worker.mjs)는 공통으로 [room.js](../room.js)의 규칙을 사용합니다. `Rooms.act`가 현재 단계, 참여자, 회차와 후보를 확인합니다.
 3. `Rooms.view`가 요청자에게 보여 줄 데이터만 만듭니다. 방장과 참여자의 응답은 다릅니다. 확정 전에 참여자가 정보를 변경하거나 나가면 후보와 표를 비우고 다시 모집합니다. 확정 뒤 준비물이 있는 모임에서 나가면 그 사람의 담당만 해제하고 약속은 유지합니다.
 4. 브라우저는 응답으로 화면을 갱신합니다. 코드 모임에서는 방장이 응답을 직접 반영하므로 자동 조회가 없습니다.
@@ -95,7 +111,7 @@ node tools/cloudflare.cjs
 
 ## 링크 모임 자동 조회
 
-모임 창이 보이고 인터넷에 연결되어 있을 때만 변경 사항을 자동으로 확인합니다. 정산 탭을 보거나 보관함 저장 창과 귀가 시간 조정 창이 모임을 가리는 동안에는 조회를 멈춥니다. 마지막 응답을 받은 지 3초 안에 모임 창을 다시 열면 남은 시간만 기다렸다가 확인합니다. 바로 확인하려면 **새로고침**을 누르세요.
+모임 창이 보이고 인터넷에 연결되어 있을 때만 변경 사항을 자동으로 확인합니다. 정산 탭을 보거나 보관함 저장 창과 귀가 시간 조정 창이 모임을 가리는 동안에는 조회를 멈춥니다. 마지막 응답을 받은 지 3초 안에 모임 창을 다시 열면 남은 시간만 기다렸다가 확인합니다. 확정한 모임에서 정산 탭이나 다른 창을 잠시 보고 돌아오면 마지막 응답을 최대 15초까지 재사용합니다. 이미 예정된 조회는 원래 시각에 실행합니다. 바로 확인하려면 **새로고침**을 누르세요.
 
 | 단계 | 기본 조회 간격 | 3분 이상 조작과 변경이 없을 때 |
 |---|---|---|
@@ -109,6 +125,8 @@ node tools/cloudflare.cjs
 미완료 물품이 있는 준비물 탭을 열면 다음 조회까지 최대 8초를 기다립니다. 준비물만 변경되면 준비물 탭에서 8초, 일반 모임 창에서 60초부터 다시 확인합니다. 변화가 없으면 조회 간격을 두 배씩 늘립니다. 준비가 모두 끝나고 3분간 조작이 없는 미래 모임의 상한은 180초입니다.
 
 자동 조회에서 보낸 `known`의 버전, 참여 순번, 브라우저 복원 여부가 유효한 현재 참여자와 일치하면 서버는 `{"unchanged":true}`만 반환합니다. API 호출 수는 동일하며 응답 본문 크기가 줄어듭니다. 수동 새로고침, 충돌 복구, 참여 정보 변경 시에는 전체 응답을 받습니다.
+
+Worker는 참여자가 조회한 모임의 버전, 만료 시각과 좌석 순서를 같은 Durable Object 메모리에 보관합니다. 변경 없는 재조회만 이 정보로 처리합니다. 저장한 내용이 달라지거나 방이 종료되면 해당 항목을 비우고, 만료 시각부터 재사용을 거부합니다. 재시작이나 전체 조회, 쓰기 요청은 SQLite에서 읽습니다. 이 최적화로 DB 읽기가 줄어도 각 API 요청은 그대로 들어옵니다.
 
 조회 제한에 걸리면 1분 후에 다시 시도합니다. 이미 선택한 후보를 다시 누르거나 참여 정보를 그대로 저장하면 서버에 변경 요청을 보내지 않습니다.
 
@@ -127,6 +145,7 @@ node tools/cloudflare.cjs
 
 ```sh
 node --test tests/prep*.test.cjs
+node tests/outings.cjs chromium
 node tests/prep-traffic.cjs
 node tests/polling.cjs
 node tests/prep-browser.cjs chromium

@@ -59,7 +59,10 @@ const Transit = ((geo) => {
       return result;
     }
 
+    const staticRoutes=new Map();
     function typical(start, fewest, graph=edges) {
+      const routeKey=start*4+(fewest?1:0)+(graph===edges?0:2);
+      if(staticRoutes.has(routeKey)) return staticRoutes.get(routeKey);
       const best = [], seen = new Map(), open = [];
       const cmp = (a,b) => (fewest && a.transfers-b.transfers) || a.sec-b.sec || a.transfers-b.transfers;
       function add(item) {
@@ -86,6 +89,8 @@ const Transit = ((geo) => {
             transfers:trip.transfers+Number(change), mode:e.estimate ? 'estimate' : trip.mode});
         }
       }
+      if(staticRoutes.size>=8) staticRoutes.delete(staticRoutes.keys().next().value);
+      staticRoutes.set(routeKey,best);
       return best;
     }
 
@@ -108,11 +113,21 @@ const Transit = ((geo) => {
       return timetable;
     }
 
+    const timedRoutes=new Map();
     function scheduledTrips(start, day, previous, release) {
+      const key=[day,previous,start,release].join('/');
+      if(timedRoutes.has(key)) return timedRoutes.get(key);
       const best=[], riding=[];
       best[start]={end:release,transfers:-1,via:[]};
-      for (const seg of segments(day,previous)) {
-        if (seg.dep<release) continue;
+      const runs=segments(day,previous);
+      let lo=0,hi=runs.length;
+      while(lo<hi){
+        const middle=(lo+hi)>>>1;
+        if(runs[middle].dep<release) lo=middle+1;
+        else hi=middle;
+      }
+      for(let i=lo;i<runs.length;i++){
+        const seg=runs[i];
         const source=best[seg.from];
         let ride=riding[seg.train];
         if (source && source.end + (seg.from===start ? 0 : transfer)<=seg.dep &&
@@ -126,6 +141,8 @@ const Transit = ((geo) => {
           best[seg.to]={...ride, end:seg.arr, sec:seg.arr-release, mode:'schedule'};
         }
       }
+      if(timedRoutes.size>=8) timedRoutes.delete(timedRoutes.keys().next().value);
+      timedRoutes.set(key,best);
       return best;
     }
 

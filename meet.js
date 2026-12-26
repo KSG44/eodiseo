@@ -3,8 +3,15 @@
 const Meet = (() => {
   const radians = Math.PI / 180;
   const letters = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
-  const normalize = value => value.normalize('NFC').toLowerCase().replace(/[\s·.()\-]/g, '');
-  const initials = value => value.replace(/[가-힣]/g, c => letters[Math.floor((c.charCodeAt(0) - 44032) / 588)]);
+  const normalize = value => /^[가-힣0-9a-z]+$/.test(value) ? value : value.normalize('NFC').toLowerCase().replace(/[\s·.()\-]/g, '');
+  function initials(value) {
+    let short = '';
+    for (let i = 0; i < value.length; i++) {
+      const syllable = value.charCodeAt(i) - 44032;
+      short += syllable >= 0 && syllable < 11172 ? letters[Math.floor(syllable / 588)] : value[i];
+    }
+    return short;
+  }
 
   function distance(a, b) {
     const x = Math.sin((b.lon - a.lon) * radians / 2);
@@ -133,12 +140,19 @@ const Meet = (() => {
     }
     const name = normalize(place.name);
     return {
-      name, short: initials(name), areas: areaKeys.get(place.area),
-      aliases: place.aliases?.map(normalize), street: place.street && normalize(place.street)
+      place, name, areas: areaKeys.get(place.area),
+      aliases: place.aliases?.map(normalize), short: null, street: null
     };
   }
 
-  const keys = new WeakMap();
+  function matchesStreet(key, query, suffix) {
+    const raw = key.place.street;
+    if (raw[0] !== query[0] && raw[0] !== suffix[0] && /^[가-힣0-9][가-힣0-9 ]/.test(raw)) return false;
+    const street = key.street ??= normalize(raw);
+    return street.startsWith(query) || (suffix && street.startsWith(suffix));
+  }
+
+  const indexes = new WeakMap();
   function search(places, input) {
     const query = normalize(input);
     if (!query) return [];
@@ -146,26 +160,35 @@ const Meet = (() => {
     const preferred = synonyms.get(query);
     const hasSpace = /\s/.test(input.trim());
     const prefixes = new Map();
+    if (!indexes.has(places)) indexes.set(places, []);
+    const keys = indexes.get(places);
+    const suffixLength = hasSpace ? 1 : 2;
+    const stationQuery = query + '역';
     const matches = [];
+    let i = 0;
     for (const place of places) {
-      if (!keys.has(place)) keys.set(place, searchKey(place));
-      const key = keys.get(place);
-      const name = chosung ? key.short : key.name;
+      if (keys[i]?.place !== place) keys[i] = searchKey(place);
+      const key = keys[i++];
+      const name = chosung ? (key.short ??= initials(key.name)) : key.name;
       const station = place.kind === 'station';
-      if (!prefixes.has(key.areas)) {
-        const area = key.areas.find(a => query.startsWith(a) && query.length >= a.length + (hasSpace ? 1 : 2));
-        prefixes.set(key.areas, area && query.slice(area.length));
+      let suffix = '';
+      if (query.length > suffixLength) {
+        suffix = prefixes.get(key.areas);
+        if (suffix === undefined) {
+          const area = key.areas.find(a => query.startsWith(a) && query.length >= a.length + suffixLength);
+          suffix = area ? query.slice(area.length) : '';
+          prefixes.set(key.areas, suffix);
+        }
       }
-      const suffix = prefixes.get(key.areas);
       let score;
-      if (name === preferred || (station && (name === query || name === query + '역'))) score = 0;
+      if (name === preferred || (station && (name === query || name === stationQuery))) score = 0;
       else if (name === query || (suffix && (name === suffix || station && name === suffix + '역'))) score = 1;
       else if (key.aliases?.includes(query)) score = 2;
       else if (name.startsWith(query)) score = 3;
       else if (suffix && name.startsWith(suffix)) score = 4;
       else if (name.includes(query)) score = 5;
       else if (key.aliases?.some(s => s.startsWith(query))) score = 6;
-      else if (query.length >= 3 && key.street && (key.street.startsWith(query) || (suffix && key.street.startsWith(suffix)))) score = 7;
+      else if (query.length >= 3 && place.street && matchesStreet(key, query, suffix)) score = 7;
       else continue;
       const business = place.kind === 'cafe' || place.kind === 'food';
       matches.push({ place, score, length: name.length, station, business });

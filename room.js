@@ -3,8 +3,8 @@
 const Rooms = (() => {
   const prep=typeof module==='undefined'?Prep:require('./prep.js');
   const modes = ['KTX','SRT','일반열차','버스','항공'];
-  function check(condition, message='모임 정보 형식을 확인해 주세요.') {
-    if (!condition) throw Error(message);
+  function check(condition, message='모임 정보 형식을 확인해 주세요.',status=400) {
+    if (!condition) throw Object.assign(Error(message),{status});
   }
   function text(value, limit) {
     check(typeof value==='string' && value.trim().length && value.length<=limit &&
@@ -91,6 +91,10 @@ const Rooms = (() => {
       check(input.windows===undefined);
       Object.assign(person,availability(input));
     }
+    if(input.travelLimit!=null){
+      check(Number.isInteger(input.travelLimit) && input.travelLimit>=1 && input.travelLimit<=360,'이동 한도는 1~360분으로 입력하세요.');
+      person.travelLimit=input.travelLimit;
+    }
     if(input.suggestion!==undefined) person.suggestion=proposal({place:input.suggestion},catalog,region).place;
     return Object.assign(person,transport(input,catalog));
   }
@@ -169,7 +173,61 @@ const Rooms = (() => {
     const start=Date.parse(date+'T00:00:00+09:00');
     return {today:now>=start && now<start+86400000,remaining:start+at*60000-now};
   }
+  function tally(choices,ballots){
+    const summary=choices.map(()=>({yes:0,ok:0,no:0}));
+    for(const ballot of ballots) ballot.forEach((rating,i)=>summary[i][rating]++);
+    const best=summary.reduce((a,b)=>{
+      if(a.no!==b.no) return a.no<b.no?a:b;
+      return a.yes>=b.yes?a:b;
+    });
+    return {summary,winner:summary.indexOf(best)};
+  }
+  function memberIds(room){
+    return room.memberIds??Array.from(room.people.keys(),(_,i)=>i);
+  }
   function act(room,user,cmd,catalog,now=Date.now()) {
+    const before=room.revision;
+    apply(room,user,cmd,catalog,now);
+    if(room.phase==='done' && room.revision!==before){
+      if(cmd.op==='journey' || cmd.op==='prep') room.planRevision??=before;
+      else room.planRevision=room.revision;
+    }
+  }
+
+  function apply(room,user,cmd,catalog,now){
+    if(cmd.op==='advance' || cmd.op==='replan'){
+      check(room.phase==='done' && room.host===user,'확정한 모임의 방장만 일정을 변경할 수 있어요.',403);
+      const minimum=room.planRevision??room.revision;
+      check(Number.isSafeInteger(cmd.revision) && cmd.revision>=minimum && cmd.revision<=room.revision,
+        '일정이나 참여자가 바뀌었어요. 새로고침 후 다시 확인하세요.',409);
+      if(cmd.op==='replan'){
+        check(['rain','closed','delay','return'].includes(cmd.reason));
+        const old=room.final;
+        const plan=finalPlan(cmd.final,catalog,room.settings.region);
+        check(plan.place===old.place && plan.at===old.at && plan.holiday===old.holiday &&
+          JSON.stringify(plan.point)===JSON.stringify(old.point),'확정한 집결지와 시각은 그대로 유지해 주세요.');
+        const step=room.courseStep??0;
+        check(step<=old.stops.length,'이미 마친 일정이에요.');
+        for(let i=0;i<step;i++){
+          check(plan.stops[i]===old.stops[i] &&
+            (plan.timing?.stays[i]??0)===(old.timing?.stays[i]??0) &&
+            (plan.timing?.rides[i]??null)===(old.timing?.rides[i]??null),'이미 진행한 구간은 바꿀 수 없어요.');
+        }
+        if(JSON.stringify(plan)===JSON.stringify(old)) return;
+        room.final=plan;
+        room.changeReason=cmd.reason;
+        room.revision++;
+        return;
+      }
+      check(koreaDay(room.settings.date,room.final.at,now).today,'약속 당일에만 진행할 수 있어요.');
+      const step=cmd.step;
+      check(step===null || Number.isInteger(step) && step>=0 && step<=room.final.stops.length+1,'일정 순서를 확인하세요.');
+      if((room.courseStep??null)===step) return;
+      if(step===null) delete room.courseStep;
+      else room.courseStep=step;
+      room.revision++;
+      return;
+    }
     if(cmd.op==='prep') return prep.act(room,user,cmd);
     if(cmd.op==='journey') {
       const mine=room.people.get(user);
@@ -189,6 +247,8 @@ const Rooms = (() => {
     }
     if(cmd.op==='leave' && room.phase==='done' && (room.settings.kind==='today' || room.prep?.items.length)) {
       check(user!==room.host && room.people.has(user));
+      room.memberIds=memberIds(room);
+      room.memberIds.splice([...room.people.keys()].indexOf(user),1);
       room.people.delete(user);
       room.votes.delete(user);
       room.revision++;
@@ -203,6 +263,7 @@ const Rooms = (() => {
       check(!mine,'이미 참여 중이에요.');
       check(room.people.size<8,'이미 8명이 모였어요.');
       for(const p of room.people.values()) check(p.name!==name,'다른 닉네임으로 참여해 주세요.');
+      room.memberIds=[...memberIds(room),room.revision+1];
       room.people.set(user,{name});
       room.revision++;
       prep.membersChanged(room,user);
@@ -227,6 +288,7 @@ const Rooms = (() => {
       room.choices=[];
       room.round++;
       room.votes.clear();
+      delete room.smart;
     };
     switch(cmd.op) {
       case 'join': {
@@ -263,6 +325,7 @@ const Rooms = (() => {
         }
         reset();
         if(day) Object.assign(room.settings,day);
+        if(cmd.smart===true) room.smart=true;
         room.choices=choices;
         room.phase='vote';
         break;
@@ -270,6 +333,14 @@ const Rooms = (() => {
       case 'vote':
         check(room.phase==='vote' && room.round===cmd.round,'새 투표를 확인해 주세요.');
         check(room.people.has(user),'먼저 모임에 참여해 주세요.');
+        if(room.smart){
+          const ratings=cmd.ratings;
+          check(Array.isArray(ratings) && ratings.length===room.choices.length &&
+            Array.from(ratings).every(v=>['yes','ok','no'].includes(v)),'후보마다 선호도를 골라주세요.');
+          if(ratings.every((v,i)=>v===room.votes.get(user)?.[i])) return;
+          room.votes.set(user,[...ratings]);
+          break;
+        }
         check(room.choices.some(c=>c.place===cmd.place),'후보를 선택해 주세요.');
         if (room.votes.get(user)===cmd.place) return;
         room.votes.set(user,cmd.place);
@@ -299,8 +370,11 @@ const Rooms = (() => {
     });
     return {...room.settings,phase:room.phase,revision:room.revision,round:room.round,
       host,me,members,
-      ...(me && room.phase==='done'?{prep:prep.view(room,user)}:{}),
+      ...(me && room.changeReason?{changeReason:room.changeReason}:{}),
+      ...(me && room.courseStep!=null?{courseStep:room.courseStep}:{}),
+      ...(me && room.phase==='done'?{prep:prep.view(room,user),memberIds:memberIds(room)}:{}),
       choices:room.choices,counts:room.choices.map(c=>[...room.votes.values()].filter(id=>id===c.place).length),
+      ...(room.smart?{smart:true,voters:room.votes.size,...tally(room.choices,room.votes.values())}:{}),
       mine:room.votes.get(user)??null,final:room.final};
   }
   return {create,view,act,check,config,member,onDate,candidates,details,finalPlan,dateValid,modes,koreaDay};

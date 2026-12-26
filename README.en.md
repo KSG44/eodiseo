@@ -21,12 +21,12 @@ Select **장소 대결** (compare places). Two friends can meet at the station a
 | On the screen | What you can do |
 | --- | --- |
 | **친구 초대** · Invite | Create a room, propose up to three dates, and share the invite link privately. |
-| **우리 모임** · Our group | Enter availability and vote for one of up to three places. The host confirms the final plan. |
+| **우리 모임** · Our group | Compare travel limits on the map and pick one place or rate each candidate. The host can adjust the itinerary and share progress on the day. |
 | **주변과 일정** · Itinerary | Pick a meeting point and add up to six stops. Check the latest departure for your return train. |
 | **약속 카드** · Meeting card | Share the [plan](docs/images/card.png), export a calendar event, or split expenses with the people who joined each activity. |
 | **보관함** · Saved plans | Save the plan in this browser. If the link expires, open a new room from the saved plan on the day of the meetup. |
 
-**Room links last up to 24 hours from creation.** Only you and the host can see your starting point, availability, travel details and place suggestion. Anyone with the link can see names, published choices, vote counts and the confirmed plan. Expense entries stay in the current tab. Copy the result before reloading.
+**Room links last up to 24 hours from creation.** Only you and the host can see your starting point, availability, travel details and place suggestion. Anyone with the link can see names, published choices, vote counts and the confirmed plan. Group history and expense records are saved only when you choose to keep them in this browser. Expense reports include names and amounts and leave out personal budgets.
 
 ## Run locally
 

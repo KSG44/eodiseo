@@ -1,6 +1,6 @@
 'use strict';
 
-const Timeline=((spots)=>{
+const Timeline=((spots,home)=>{
   const segment=(from,to)=>(from.pinKey??from.id)+'/'+to.id;
 
   function travel(from,to,ready,when) {
@@ -12,7 +12,7 @@ const Timeline=((spots)=>{
     return TimeUI.lookup({place:from,ready:ready%1440},false,when)(to);
   }
 
-  function calculate(model,delay=0,route=travel,returns=model.people?.length?Homebound.summary(model.people,model.when,spots.end(model)):null) {
+  function calculate(model,delay=0,route=travel,returns=model.people?.length?home.summary(model.people,model.when,spots.end(model)):null) {
     const start=model.at+delay;
     let finish=start, moving=0, stay=0;
     const rows=[spots.start(model),...model.stops].map((place,i,path)=>{
@@ -241,5 +241,5 @@ const Timeline=((spots)=>{
     draw();
   }
   return {segment,calculate,reductions,regroup,preview,editor};
-})(typeof module==='undefined'?Rendezvous:require('./rendezvous.js'));
+})(...(typeof module==='undefined'?[Rendezvous,Homebound]:[require('./rendezvous.js'),require('./homebound.js')]));
 if(typeof module!=='undefined') module.exports=Timeline;

@@ -16,7 +16,7 @@
 
 ## 로컬에서 확인하기
 
-저장소 루트에서 아래 명령을 실행합니다. 기본 검사에 필요한 것은 Node.js뿐입니다. HTTP 검사는 임시 로컬 서버를 직접 열고 닫습니다.
+저장소 루트에서 아래 명령을 실행합니다. 기본 검사는 내장 SQLite가 있는 Node.js 26에서 확인했습니다. HTTP 검사는 임시 로컬 서버를 직접 열고 닫습니다.
 
 ```sh
 node --test tests/*.test.cjs
@@ -33,6 +33,8 @@ node tests/rooms-http.cjs
 | 날짜, 제안, 투표 | `node --test tests/dates.test.cjs tests/suggestion.test.cjs tests/room.test.cjs` |
 | 코스와 중간 합류 | `node --test tests/course.test.cjs tests/timeline.test.cjs` |
 | 출발 일정과 정산 | `node --test tests/departure.test.cjs tests/settlement.test.cjs` |
+| 당일 일정과 정산 인원 | `node --test tests/backup-clock.test.cjs tests/stability.test.cjs` |
+| Worker 모임 조회와 만료 | `node --test tests/worker-store.test.cjs` |
 | 배포 파일과 오프라인 캐시 | `node --test tests/cloudflare.test.cjs` |
 
 ## 브라우저 테스트
@@ -72,6 +74,8 @@ node tests/suggestion.cjs chromium
 node tests/departure.cjs chromium
 node tests/course.cjs chromium
 node tests/settlement.cjs chromium
+node tests/outings.cjs chromium
+node tests/stability.cjs chromium
 node tests/together.cjs webkit
 node tests/together.cjs firefox
 ```
@@ -79,6 +83,12 @@ node tests/together.cjs firefox
 기본 브라우저 검사는 로컬 파일이나 임시 서버를 사용합니다. [단일 HTML](docs/development.md#단일-파일-만들기)을 검사하려면 `EODISEO_URL`을 지원하는 테스트에 로컬 파일 URL을 지정하세요. 실제 사용자 모임의 주소를 넣지 마세요.
 
 </details>
+
+## 검색과 일정 표시 속도 비교
+
+`node tools/cloudflare.cjs`로 로컬 빌드를 만든 뒤 `node tests/performance.cjs`를 실행하세요. Chromium에서 첫 검색과 약속 20개 표시를 각각 5회 측정합니다. 결과는 밀리초 단위의 최솟값, 중앙값, 최댓값 순서입니다. `Frame`이 붙은 값은 다음 애니메이션 프레임까지의 시간입니다.
+
+이전 빌드가 있으면 `node tests/performance.cjs ../before/.build/public .build/public`처럼 두 폴더를 지정하세요. 검색 결과 순서와 약속 상태가 일치하는지 확인하면서 두 버전을 번갈아 실행합니다.
 
 ## 변경 사항을 설명할 때
 

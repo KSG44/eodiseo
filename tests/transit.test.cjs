@@ -72,3 +72,14 @@ test('하차 직후 다시 전철을 타는 준비 시간까지 포함해 더 �
   const leg=transit.arriveBy(at('충정로역'),{minute:727,day:'DAY',previous:'DAY',arrival:true})(at('서울역'));
   assert.deepEqual(leg,{minutes:16,mode:'walk'});
 });
+
+test('노선 재사용 전후에 날짜, 환승, 하차와 출발 시각, 귀가 방향을 섞지 않는다',()=>{
+  const from=at('시청역'),to=at('서울역');
+  const cases=[{day:'DAY',minute:770},{day:'SAT',minute:770},{day:'DAY',minute:779},
+    {day:'DAY',minute:770,arrival:true},{day:'DAY',minute:770,fewest:true}];
+  const expected=cases.map(c=>require('../transit.js').build(stops,catalog.lines,typical,days).from(from,c)(to));
+  for(const i of [0,2,1,3,4,2,0]){
+    transit.arriveBy(from,{day:'DAY',minute:840,previous:'DAY'})(to);
+    assert.deepEqual(transit.from(from,cases[i])(to),expected[i]);
+  }
+});

@@ -116,6 +116,15 @@ const {createServer,catalogForRooms}=require('../server.cjs');
     await page.waitForFunction(()=>document.querySelector('#groupStatus').textContent==='limited');
     await tick(60000);
     assert.equal(await page.textContent('#groupStatus'),'');
+    const beforeSwitch=views;
+    for(let i=0;i<3;i++){
+      await page.click('#openBills');
+      await page.clock.fastForward(4000);
+      await page.click('#openAgenda');
+      await page.waitForTimeout(50);
+    }
+    assert.equal(views-beforeSwitch,0,'short visits to bills should keep the scheduled refresh');
+    await tick(48000);
     const pack=async change=>{
       const {state}=await post({user,id,op:'view'});
       await post({user,id,op:'prep',revision:state.revision,change});

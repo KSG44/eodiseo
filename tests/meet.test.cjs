@@ -91,3 +91,21 @@ test('만날 지역을 정하면 거리순과 지하철순 모두 지역 안에�
   assert.deepEqual(rail(people, {region:'부산'}), []);
   assert.deepEqual(rank(people, stops, 'balanced', '서울 도봉'), []);
 });
+
+test('검색을 반복해도 초성, 도로명, 별칭, 지역 접두어와 동일 점수 순서를 유지한다', () => {
+  const north = place('시청역', 126.98);
+  const south = place('시청역', 129.07, '부산 연제구');
+  const cafe = {...place('봄·카페',127,'서울 중구','cafe'), street:'세종대로 123-1', aliases:['봄 (본점)','Spring Café']};
+  const same = place('봄 (본점)',127);
+  const data = [cafe, north, south, same];
+  const queries = [
+    ['서', []], ['세종대',[cafe]], ['시청',[north,south]], ['봄본점',[same,cafe]],
+    ['ㅂㅋㅍ',[cafe]], ['서울 중구 세종대로1231',[cafe]], ['연제구 시청',[south]],
+    ['spring cafe\u0301',[cafe]], ['봄카페',[cafe]], ['서울 시청역',[north]]
+  ];
+  for (let i=0; i<2; i++) for (const [query,expected] of queries)
+    assert.deepEqual(search(data,query),expected,query);
+  data.reverse();
+  assert.deepEqual(search(data,'시청'),[south,north]);
+  assert.deepEqual(search([south],'시청'),[south]);
+});

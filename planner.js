@@ -222,12 +222,23 @@ const Planner=(()=>{
       };
       body.append(field('약속 이름',name));
     }
-    if(m.archive) body.append(Library.archiveTools(m),Rendezvous.render(m.place,m.point));
+    if(m.archive){
+      body.append(Library.archiveTools(m));
+      if(m.when.value===TimeUI.today()) body.append(Day.render(m));
+      body.append(Rendezvous.render(m.place,m.point));
+    }
     if(!m.final) {
       const info=Homebound.summary(m.people,m.when,Rendezvous.end(m));
       if(info) body.append(Homebound.report(info,m.at,m.answer));
     }
     if(details(m).timing) body.append(Timeline.preview(m));
+    if(!m.final) body.append(BackupPlan.render(m,plan=>{
+      m.stops=plan.stops;
+      m.stays=plan.stays;
+      m.rides=plan.rides;
+      go(2);
+      alertUser('플랜 B를 적용했어요. 변경된 약속 카드를 확인하세요.');
+    }));
     const card=AppointmentCard.render(body,m,message,showMap,!m.confirm);
     if(m.confirm) {
       const confirm=button('이 약속으로 확정',async()=>{

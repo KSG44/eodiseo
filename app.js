@@ -54,6 +54,7 @@ function notify(message) {
 }
 
 function drawMap(refit = true) {
+  Reach.hide();
   $('#compare').hidden = !region || results.hidden || ranked.length < 2;
   $('#compare span').textContent = comparing ? '전체 동선 보기' : '후보 ' + ranked.length + '곳 보기';
   const origins = comparing ? ranked.map(({place}, i) => ({
@@ -930,6 +931,7 @@ async function start() {
   for (const station of groups.station) station.lines?.sort();
   rankForPurpose = Purpose.build(groups, Travel);
   byRail = Meet.buildRail(groups.station, data.lines);
+  Reach.start();
   TimeUI.start(groups.station,data.lines,days);
   Object.assign(candidates, {
     station: [...groups.station, ...groups.terminal], cafe: groups.cafe, food: groups.food, park: groups.park

@@ -277,6 +277,7 @@ const TimeUI = (() => {
     select.replaceChildren(new Option('모두의 최장 시간 우선','-1'));
     rows.forEach((row,i)=>select.add(new Option(person(i)+' · '+row.place.name,String(i))));
     select.onchange=drawFairness;
+    Crews.compare($('#crewAdvice'),Library.crews());
     target=ranked[selected];
     $('#timingHint').textContent='열 제목을 누르면 후보를 선택해요. 각 시간을 눌러 경로를 확인하거나 분 단위로 수정하세요.';
     if(contest) $('#timingHint').textContent='최대 세 곳을 비교해요. 위쪽 장소를 누르면 후보를 바꿀 수 있어요.';

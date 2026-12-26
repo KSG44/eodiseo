@@ -62,6 +62,7 @@ export class RoomStore extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env);
     this.sql=ctx.storage.sql;
+    this.recent=new Map();
     this.sql.exec('CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, expires INTEGER NOT NULL, data TEXT NOT NULL)');
   }
 
@@ -70,8 +71,13 @@ export class RoomStore extends DurableObject {
     if (next!==null) await this.ctx.storage.setAlarm(next);
   }
 
+  purgeExpired(now) {
+    this.sql.exec('DELETE FROM rooms WHERE expires<=?',now);
+    for(const [id,entry] of this.recent) if(entry.expires<=now) this.recent.delete(id);
+  }
+
   async alarm() {
-    this.sql.exec('DELETE FROM rooms WHERE expires<=?',Date.now());
+    this.purgeExpired(Date.now());
     await this.schedule();
   }
 
@@ -93,7 +99,7 @@ export class RoomStore extends DurableObject {
       } catch (e) {
         return fail(400,e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message);
       }
-      this.sql.exec('DELETE FROM rooms WHERE expires<=?',now);
+      this.purgeExpired(now);
       if (this.sql.exec('SELECT COUNT(*) AS n FROM rooms').one().n>=200) {
         return fail(429,'지금은 새 모임을 만들 수 없어요.');
       }
@@ -105,16 +111,24 @@ export class RoomStore extends DurableObject {
     }
 
     const {id}=input;
+    const cached=op==='view' && input.known && this.recent.get(id);
+    if(cached && cached.expires>now && Access.unchanged(input,cached,Access.selectSeat(access,input.user,cached.people))){
+      return reply({unchanged:true});
+    }
     const row=validId(id) && this.sql.exec('SELECT data,expires FROM rooms WHERE id=? AND expires>?',id,now).toArray()[0];
     if (!row) return respond(id,{error:'모임이 만료됐거나 종료됐어요.'},404);
     const room=JSON.parse(row.data);
     room.people=new Map(room.people);
     access=Access.selectSeat(access,input.user,room.people);
     const {user}=access;
+    if(op==='view' && room.people.has(user)){
+      this.recent.set(id,{revision:room.revision,expires:row.expires,people:new Set(room.people.keys())});
+    }
     if(Access.unchanged(input,room,access)) return reply({unchanged:true});
     if(op==='forget') return respond(id,{forgotten:true});
     if (op==='close') {
       if (user!==room.host) return fail(403,'방장만 종료할 수 있어요.');
+      this.recent.delete(id);
       this.sql.exec('DELETE FROM rooms WHERE id=?',id);
       return respond(id,{closed:true});
     }
@@ -126,7 +140,10 @@ export class RoomStore extends DurableObject {
       } catch (e) {
         return fail(e.status===409 || e.status===403 ? e.status : 400,e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message);
       }
-      if (revision!==room.revision) this.sql.exec('UPDATE rooms SET data=? WHERE id=?',encode(room),id);
+      if (revision!==room.revision) {
+        this.recent.delete(id);
+        this.sql.exec('UPDATE rooms SET data=? WHERE id=?',encode(room),id);
+      }
     }
     return respond(id,{id,state:Rooms.view(room,user),expires:row.expires});
   }

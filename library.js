@@ -8,7 +8,7 @@ const Library=(()=>{
   const status=$('#libraryStatus');
   const panel=$('#libraryList');
   const form=$('#keepPlan');
-  let active='places', pending, trips=[], dayTimer;
+  let active='places', pending, readCrew, trips=[], dayTimer;
 
   function read() {
     let data;
@@ -106,26 +106,47 @@ const Library=(()=>{
       return m;
     } catch { return; }
   }
+  let todayCards=new Map();
+  function todayCard(m){
+    const open=button('',()=>Planner.archive(m),'today-button');
+    const info=element('span');
+    const where=[m.place.name,Rendezvous.label(m.place,m.point)].filter(Boolean).join(' · ');
+    const label=element('small');
+    info.append(element('strong','',m.title),element('small','',where),label);
+    open.append(element('b','','오늘 '+TimeUI.clock(m.at)),info);
+    open.insertAdjacentHTML('beforeend',icon('right'));
+    const status=Day.statusFor(m);
+    return {at:m.at,open,refresh(){
+      const text=status()+' · '+m.count+'명';
+      if(label.textContent!==text) label.textContent=text;
+    }};
+  }
   function todayStrip(data=read()) {
     clearTimeout(dayTimer);
     const date=TimeUI.today();
     const strip=$('#todayStrip');
-    const today=data.plans.filter(p=>p.event?.date===date).map(appointment).filter(Boolean).sort((a,b)=>a.at-b.at);
-    strip.hidden=!today.length;
-    strip.replaceChildren();
-    for(const m of today) {
-      const open=button('',()=>Planner.archive(m),'today-button');
-      const info=element('span');
-      const title=element('strong','',m.title);
-      const where=[m.place.name,Rendezvous.label(m.place,m.point)].filter(Boolean).join(' · ');
-      info.append(title,element('small','',where));
-      open.append(element('b','','오늘 '+TimeUI.clock(m.at)),info);
-      open.insertAdjacentHTML('beforeend',icon('right'));
-      strip.append(open);
+    $('#planner[open] .day-card')?.refreshDay();
+    const next=new Map();
+    for(const item of data.plans){
+      if(item.event?.date!==date) continue;
+      const key=JSON.stringify([item.id,item.name,item.event]);
+      let card=todayCards.get(key);
+      if(!card){
+        const model=appointment(item);
+        if(!model) continue;
+        card=todayCard(model);
+      }
+      next.set(key,card);
+      card.refresh();
     }
+    todayCards=next;
+    const today=[...next.values()].sort((a,b)=>a.at-b.at);
+    strip.hidden=!today.length;
+    if(today.length!==strip.childElementCount || today.some((card,i)=>strip.children[i]!==card.open))
+      strip.replaceChildren(...today.map(card=>card.open));
     if(data.plans.some(p=>p.event?.date>=date)) {
       const tomorrow=Date.parse(date+'T00:00:00+09:00')+86400000;
-      dayTimer=setTimeout(()=>todayStrip(),Math.max(1000,tomorrow-Date.now()));
+      dayTimer=setTimeout(()=>todayStrip(),today.length?60000-Date.now()%60000:Math.max(1000,tomorrow-Date.now()));
     }
   }
   function todayTrip(room) {
@@ -189,6 +210,7 @@ const Library=(()=>{
       caption='이 브라우저에 출발지와 교통편, 검색 조건'+(m?'과 약속 카드':'')+'를 저장해요. 다시 찾을 때 출발 시각은 새로 정할 수 있어요.';
       if(pending.origins.some(o=>!o.place)) caption+=' 지도에서 직접 고른 위치와 현재 위치는 저장하지 않아요.';
     }
+    readCrew=Crews.editor(read().plans,m);
     returnChoice(m);
     $('#keepName').value=name;
     $('#keepHint').textContent=caption;
@@ -204,6 +226,9 @@ const Library=(()=>{
     if(!name) return warn('모임 이름을 입력해 주세요.');
     if(data.plans.length>=20) return warn('모임은 20개까지 보관할 수 있어요. 보관함에서 이전 모임을 정리해 주세요.');
     const item={...pending,id:Date.now(),name};
+    const crew=readCrew();
+    if(crew===false) return warn('단골 모임 이름과 서로 다른 별명을 입력해 주세요.');
+    if(crew) item.crew=crew;
     const ownTrip=trips[$('#keepReturn').value];
     if(item.event && ownTrip) item.event={...item.event,ownTrip};
     data.plans.unshift(item);
@@ -233,8 +258,10 @@ const Library=(()=>{
     region=regionNames.includes(item.region)?item.region:null;
     plan=region?resolve(item.plan):null;
     purpose=Object.hasOwn(Purpose.labels,item.purpose)?item.purpose:'';
-    rows=item.origins.map(o=>{
+    const crew=Crews.read(item);
+    rows=item.origins.map((o,i)=>{
       const row=draft(resolve(o?.place));
+      if(crew?.members[i]) Object.assign(row,{nick:crew.members[i].name,crew:crew.name});
       const arrival=resolve(o?.arrival);
       if(row.place && region && arrival && Rooms.modes.includes(o.mode)) row.arrival={mode:o.mode,place:arrival};
       return row;
@@ -267,6 +294,7 @@ const Library=(()=>{
     const subtitle=event?item.event.date+' · '+TimeUI.clock(event.at)+' · '+event.place.name:origins;
     const info=element('div');
     info.append(element('strong','',item.name),element('p','',subtitle));
+    if(Crews.read(item)) info.append(element('small','',item.crew.name));
     head.append(info,removeButton(item.name,()=>{
       const data=read();
       data.plans=data.plans.filter(p=>p.id!==item.id);
@@ -306,7 +334,16 @@ const Library=(()=>{
     if(key==='prep') return PrepLocal.library(panel,message=>{status.textContent=message;});
     const data=read();
     if(key==='plans') {
+      Receipt.library(panel,()=>draw('plans'),message=>{status.textContent=message;});
       if(!data.plans.length) panel.append(hint('추천 결과에서 출발지 조합을 저장하거나 약속 카드에서 모임을 저장해 보세요.'));
+      const crews=Crews.summarize(data.plans,TimeUI.today());
+      if(crews.length) panel.append(element('h3','','단골 모임'));
+      Crews.render(panel,crews,repeat,name=>{
+        if(!confirm('‘'+name+'’의 단골 기록을 지울까요? 저장한 약속과 출발지 조합은 유지돼요.')) return;
+        const next=read();
+        for(const item of next.plans) if(item.crew?.name===name) delete item.crew;
+        saveChange(next);
+      });
       for(const item of data.plans) panel.append(planItem(item));
       return;
     }
@@ -363,7 +400,7 @@ const Library=(()=>{
     for(const b of tabs.children) b.onclick=()=>draw(b.dataset.page);
     $('#rememberCrew').onclick=()=>save();
     form.onsubmit=commit;
-    $('#keepDialog').onclose=()=>{pending=null;trips=[];};
+    $('#keepDialog').onclose=()=>{pending=null;trips=[];readCrew=null;$('#keepCrew').replaceChildren();};
     todayStrip();
     window.addEventListener('storage',e=>{if(!e.key || e.key===key) todayStrip();});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden) todayStrip();});
@@ -384,5 +421,6 @@ const Library=(()=>{
       else notify('이 브라우저에서 저장한 모임을 찾지 못했어요.');
     }
   }
-  return {start,record,originTools,favorites,cardTools,archiveTools,todayTrip};
+  const crews=()=>Crews.summarize(read().plans,TimeUI.today());
+  return {crews,todayStrip,start,record,originTools,favorites,cardTools,archiveTools,todayTrip};
 })();

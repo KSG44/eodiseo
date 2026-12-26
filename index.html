@@ -17,27 +17,35 @@
   <script defer src="transit.js"></script>
   <script defer src="schedule.js"></script>
   <script defer src="timing.js"></script>
+  <script defer src="reach.js"></script>
   <script defer src="travel.js"></script>
   <script defer src="purpose.js"></script>
   <script defer src="prep.js"></script>
   <script defer src="room.js"></script>
   <script defer src="itinerary.js"></script>
   <script defer src="rendezvous.js"></script>
+  <script defer src="homebound.js"></script>
   <script defer src="timeline.js"></script>
   <script defer src="calendar.js"></script>
+  <script defer src="crews.js"></script>
+  <script defer src="day.js"></script>
   <script defer src="library.js"></script>
   <script defer src="install.js"></script>
   <script defer src="card.js"></script>
-  <script defer src="homebound.js"></script>
   <script defer src="departure.js"></script>
   <script defer src="course.js"></script>
   <script defer src="settlement.js"></script>
+  <script defer src="receipt.js"></script>
+  <script defer src="backup.js"></script>
   <script defer src="planner.js"></script>
   <script defer src="dates.js"></script>
   <script defer src="prep-bulk.js"></script>
   <script defer src="prep-local.js"></script>
   <script defer src="prep-check.js"></script>
   <script defer src="prep-panel.js"></script>
+  <script defer src="room-challenge.js"></script>
+  <script defer src="ballot.js"></script>
+  <script defer src="room-sync.js"></script>
   <script defer src="together.js"></script>
   <script defer src="chooser.js"></script>
   <script defer src="map.js"></script>
@@ -155,6 +163,7 @@
           </button>
         </div>
       </form>
+      <section id="reachBoard" aria-label="모두의 이동 범위" hidden></section>
       <div id="results" hidden>
         <div class="edit-row">
           <button id="edit"><svg class="icon"><use href="#i-back"/></svg><span>출발지 수정</span></button>
@@ -179,6 +188,7 @@
           <button id="sendBallot" class="primary" hidden><svg class="icon"><use href="#i-friends"/></svg>투표 시작</button>
         </div>
         <div id="ranked" aria-live="polite"></div>
+        <button class="outline wide" id="reachOpen">이동 한도로 다시 찾기</button>
         <button id="rememberCrew" class="outline" aria-haspopup="dialog"><svg class="icon"><use href="#i-friends"/></svg>이 출발지 조합 저장</button>
         <p class="footnote"></p>
       </div>
@@ -245,9 +255,11 @@
     <p class="hint" id="timingHint">출발지나 교통편에서 내린 곳부터 계산해요. 시간을 눌러 경로를 확인하거나 직접 바꿔 보세요.</p>
     <div id="duelOptions" hidden></div>
     <div id="matrix"></div>
+    <button id="reachFromTimes" class="outline wide">각자 이동할 수 있는 범위 보기</button>
     <section id="duelSummary" aria-live="polite"></section>
     <details id="fairness" class="method">
       <summary>이동 공평성 · 누구에게 더 가까울까요?</summary>
+      <div id="crewAdvice"></div>
       <label class="group-field"><span>지난번에 멀리 온 친구 배려하기</span><select id="consider"></select></label>
       <div id="burden" aria-live="polite"></div>
     </details>
@@ -301,15 +313,18 @@
       <li><b>누가 얼마나 멀리 오나요?</b><p>거리 균형순은 가장 멀리 오는 사람의 직선거리를 줄여요. 평균 거리순은 평균을 100m 단위로 비교하고, 같으면 가장 먼 거리가 짧은 곳을 먼저 보여줘요.</p></li>
       <li><b>지하철로 만날 땐 어떻게 하나요?</b><p>모두 같은 전철망의 지원 역을 선택하면 지하철 기준을 켤 수 있어요. 노선도상 정거장 수에 환승 한 번당 3을 더해, 가장 부담이 큰 사람의 합계가 작은 역부터 추천해요. 급행과 운행 시간은 반영하지 않아요.</p></li>
       <li><b>이동 시간을 비교해 보세요.</b><p>총 이동 시간순, 최장 시간 짧은순, 환승 적은순으로 비교할 수 있어요. 이동 시간 비교에서 각 칸을 누르면 경로를 보고 직접 확인한 분으로 바꿀 수 있어요. 구간 기준과 거리 추정은 실제 탑승 시각과 차이가 있어요.</p></li>
+      <li><b>몇 분까지 갈 수 있나요?</b><p>‘이동 한도로 다시 찾기’에서 각자 가능한 시간을 적어 보세요. 지도에서 초록은 전원 가능, 노랑은 한 명 초과, 빨강은 두 명 이상 초과예요. 모두 가능한 곳이 없으면 가장 적게 늘려도 되는 시간과 해당 친구를 알려 드려요.</p></li>
       <li><b>원하는 곳을 직접 비교해 보세요.</b><p>‘장소 대결’에서 최대 세 곳을 고르고 ‘이동 공평성’을 열면 누가 몇 분을 아끼는지 보여요. 지난번에 멀리 온 친구를 선택하면 그 친구에게 더 가까운 곳을 추천해요.</p></li>
-      <li><b>친구들과 함께 결정할 수 있어요.</b><p>‘친구 초대’에서 모임 이름과 날짜, 내 이름과 출발지를 입력하세요. ‘선택 설정’에서 만날 지역, 날짜 후보, 교통편과 시간을 정할 수 있어요. 링크나 코드를 받은 친구도 출발지를 선택하고 장소를 제안할 수 있어요. 방장이 장소 대결에서 후보를 고르면 한 사람당 한 곳에 투표해요. 코드로 참여할 땐 이 탭에서 투표 코드를 열고 응답 코드를 방장에게만 보내세요.</p></li>
+      <li><b>친구들과 함께 결정할 수 있어요.</b><p>‘친구 초대’에서 모임 이름과 날짜, 내 이름과 출발지를 입력하세요. ‘선택 설정’에서 만날 지역, 날짜 후보, 교통편과 시간을 정할 수 있어요. 링크나 코드를 받은 친구도 출발지를 선택하고 장소를 제안할 수 있어요. 방장이 한 곳 투표나 스마트 투표를 선택해요. 스마트 투표는 각 후보에 ‘좋아요 · 괜찮아요 · 어려워요’를 표시하고 한 번에 제출해요. 코드로 참여할 땐 이 탭에서 투표 코드를 열고 응답 코드를 방장에게만 보내세요.</p></li>
       <li><b>여러 날짜 중에 고를 수 있어요.</b><p>최대 세 날짜까지 제안할 수 있어요. 표가 다른 날만 ‘이날만 교통편 변경’을 켜고 가능한 날짜와 시간을 한 번에 보내세요. 방장이 이동 시간까지 비교해 하루를 고르면 장소 투표가 시작돼요.</p></li>
       <li><b>누가 무엇을 가져오나요?</b><p>약속 확정 후 ‘우리 모임’에서 약속과 참여자를 확인하세요. 링크 모임은 ‘준비물’에서 각자 ‘내가 맡기’를 누르고, 챙긴 물건은 왼쪽에서 체크해요. 방장은 여러 개를 붙여넣고 수량을 나누거나, 무게와 운반 한도를 고려해 자동 배분할 수 있어요. 물품 옆 ‘•••’에서 인계를 요청하면 친구가 수락한 뒤 담당이 바뀌어요. ‘사람별 준비 현황’에서 진행률을 확인하세요.</p></li>
-      <li><b>출발 전 점검과 정산</b><p>‘출발 전 점검’에서 내 물품을 확인하세요. 공용 물품만 완료 상태를 공유해요. 물품 옆 ‘••• → 정산에 추가’를 누르면 ‘정산’에 물품명이 채워져요. 금액을 입력하고 저장하면 같은 브라우저 탭의 약속 카드에서도 볼 수 있어요. 새로고침 전에 결과를 복사하세요.</p></li>
+      <li><b>출발 전 점검과 정산</b><p>‘출발 전 점검’에서 내 물품을 확인하세요. 공용 물품만 완료 상태를 공유해요. 물품 옆 ‘••• → 정산에 추가’를 누르면 ‘정산’에 물품명이 채워져요. 금액을 입력하고 저장하면 같은 브라우저 탭의 약속 카드에서도 볼 수 있어요. ‘정산 저장’을 누르면 보관함의 ‘모임’에서 다시 열 수 있어요.</p></li>
       <li><b>준비 목록을 다시 쓰려면?</b><p>공용 목록은 참여자만 보며 모임 생성 후 최대 24시간 유지돼요. 만료 전에 방장이 저장한 목록은 새 모임에서 담당자와 상태를 빼고 불러올 수 있어요. 개인 준비물은 이 브라우저에서만 관리해요. 보관함 → 준비에서 저장 목록과 개인 물품을 삭제하세요. 연락처 등 민감한 내용은 적지 마세요.</p></li>
       <li><b>약속 당일에 다시 들어오세요.</b><p>개인 기기에서 ‘이 브라우저에서 다시 참여하기’를 선택하면 같은 브라우저로 링크를 다시 열 수 있어요. 모임이 만료되기 전까지 약속 당일에 이동 상태나 늦는 시간을 직접 알릴 수 있어요. 실시간 위치는 공유하지 않아요.</p></li>
+      <li><b>오늘 일정이 바뀌었나요?</b><p>‘오늘의 일정’에서 현재 장소를 보고 ‘전체 순서’를 펼쳐 다음 목적지를 확인하세요. 방장은 ‘다음 일정으로’로 진행하거나 ‘자동으로’로 되돌릴 수 있어요. ‘플랜 B’에서 비, 휴무, 지연, 귀가 시간에 따라 바뀔 코스를 비교하고 적용하세요. 바뀐 카드와 캘린더는 다시 저장하세요.</p></li>
+      <li><b>자주 만나는 친구들인가요?</b><p>저장할 때 ‘단골 모임으로 기억하기’를 켜고 같은 그룹 이름을 쓰세요. ‘보관함 → 모임’에서 지난 약속과 이동 부담을 비교해 다음에 누구와 가까운 곳을 고를지 정할 수 있어요.</p></li>
       <li><b>링크가 약속 전에 만료되나요?</b><p>미리 내 보관함에 약속을 저장하세요. 당일 첫 화면에서 오늘의 약속을 누르고 ‘오늘 모임 열기’를 선택하세요. 새 링크에선 닉네임만으로 참여해요. 늦는 친구가 있으면 방장이 기다릴 때와 다음 장소에서 합류할 때를 비교할 수 있어요. 확정 시각은 그대로예요.</p></li>
-      <li><b>자동 코스와 개인 일정을 활용해 보세요.</b><p>‘주변과 일정’에서 모임 목적과 시간을 고르면 기존 일정 뒤에 추가할 코스를 미리 볼 수 있어요. 약속 카드 아래에서 내 출발 일정을 받거나 비용을 정산하세요. 정산 내역은 새로고침하면 사라져요.</p></li>
+      <li><b>자동 코스와 개인 일정을 활용해 보세요.</b><p>‘주변과 일정’에서 모임 목적과 시간을 고르면 기존 일정 뒤에 추가할 코스를 미리 볼 수 있어요. 약속 카드 아래에서 내 출발 일정을 받거나 비용을 정산하세요. 정산표에는 이름과 금액이 들어가고 예산은 빠져요. 누가 나갔다면 ‘나감’ 표시와 남은 송금을 확인하세요.</p></li>
       <li><b>약속 만들기에서 시간을 정하세요.</b><p>출발 가능 시각이나 표에 적힌 도착 시각을 적으면 가장 늦게 도착하는 사람에 맞춰 추천해요. ‘주변과 일정’에서 만날 지점을 설명하거나 반경 2km 안에 핀을 찍으세요. 방문할 곳을 최대 6곳까지 추가하고 체류 시간을 입력하면 도착과 출발, 줄일 시간을 알려드려요.</p></li>
       <li><b>돌아가는 기차가 있나요?</b><p>추천 장소 위의 ‘귀가 시간’에 역과 열차 출발 시각, 탑승 여유를 입력하세요. 마지막 장소에서 언제 떠나야 하는지 알려드려요. 원하는 시간을 ‘함께할 시간’에 분 단위로 넣어 보세요. 마지막 사람이 합류한 뒤 가장 먼저 떠날 때까지 충분한 곳을 먼저 보여 줘요. 시간표와 실제 운행은 다를 수 있어요.</p></li>
       <li><b>어떤 모임인가요?</b><p>약속 목적을 고르면 이동 조건이 좋은 후보 주변 1km에서 관련 장소를 찾아요. 집결 안내에서 만날 지점과 길찾기, 근처 카페를 확인하세요.</p></li>
@@ -334,6 +349,7 @@
     <form id="keepPlan">
       <label class="group-field">모임 이름<input id="keepName" maxlength="32" required autocomplete="off"></label>
       <p class="hint" id="keepHint"></p>
+      <div id="keepCrew"></div>
       <label id="returnChoice" class="group-field" hidden>내 귀가편도 이 기기에 저장
         <select id="keepReturn"></select>
         <small>선택한 한 사람의 귀가편만 저장해요. 초대 링크와 공유 카드에는 표시되지 않아요.</small>

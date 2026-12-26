@@ -26,6 +26,7 @@ const EodiseoMap = (() => {
   const camera = { lon: 126.99, lat: 37.54, zoom: 48 };
   const tiles = new Map();
   const fingers = new Map();
+  let reachDots = [], visibleDots = [], selectDot;
   let labels = [], markers = [], target, areaPreview = [], picking = false, itinerary = false, frame, touchStart;
   let width, height, ratio, focusX, focusY, available;
 
@@ -328,6 +329,26 @@ const EodiseoMap = (() => {
     frame = 0;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     paintMap();
+    if(reachDots.length){
+      ctx.save();
+      ctx.strokeStyle='#fff';
+      ctx.lineWidth=1;
+      const cells=new Set();
+      visibleDots=[];
+      for(const [index,dot] of reachDots.entries()){
+        const {x,y}=project(dot.place);
+        if(x<0 || x>width || y<0 || y>height) continue;
+        const cell=Math.floor(x/10)*10000+Math.floor(y/10);
+        if(cells.has(cell)) continue;
+        cells.add(cell);
+        visibleDots.push({x,y,index});
+        ctx.fillStyle=dot.color;
+        ctx.beginPath();
+        ctx.arc(x,y,dot.over?4:5,0,Math.PI*2);
+        ctx.fill();ctx.stroke();
+      }
+      ctx.restore();
+    }
     paintLabels(overlay());
   }
 
@@ -346,6 +367,7 @@ const EodiseoMap = (() => {
     if (picking) return;
     const points = markers.map(m => m.point);
     if (target) points.push(target.point);
+    if (reachDots.length) points.push(...areaPreview);
     if (!points.length) points.push(...areaPreview);
     if (!points.length) {
       Object.assign(camera, { lon: 126.99, lat: 37.54, zoom: Math.min(50, available / 16) });
@@ -368,7 +390,10 @@ const EodiseoMap = (() => {
     render();
   }
 
-  function update({origins, recommendation, onEdit, onResult, refit, plan, onPlan, preview, itinerary:route=false}) {
+  function update({origins, recommendation, onEdit, onResult, refit, plan, onPlan, preview, dots=[], itinerary:route=false}) {
+    reachDots=dots;
+    visibleDots=[];
+    selectDot=dots.length?onEdit:null;
     if (itinerary !== route) {
       itinerary = route;
       measure();
@@ -405,6 +430,7 @@ const EodiseoMap = (() => {
   }
 
   function pick(active, origin, caption) {
+    reachDots=[];
     picking = active;
     pins.replaceChildren();
     markers = [];
@@ -452,6 +478,14 @@ const EodiseoMap = (() => {
     if (!fingers.delete(e.pointerId)) return;
     if (picking && touchStart && e.type === 'pointerup') setCenter(unproject(e.offsetX, e.offsetY));
     if (!fingers.size) canvas.classList.remove('drag');
+    if(reachDots.length && touchStart && e.type==='pointerup'){
+      let chosen, distance=13;
+      for(const dot of visibleDots){
+        const d=Math.hypot(e.offsetX-dot.x,e.offsetY-dot.y);
+        if(d<distance){distance=d;chosen=dot.index;}
+      }
+      if(chosen!=null) selectDot(chosen);
+    }
   }
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, release);
   canvas.addEventListener('wheel', e => {

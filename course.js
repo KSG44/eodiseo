@@ -130,7 +130,7 @@ const Course=((geo,trip,time,travel,home)=>{
     box.oninput=clear;
     return {box,clear};
   }
-  return {suggest,editor};
+  return {suggest,editor,usable,isIndoor:p=>['food','cafe','mall'].includes(p.kind) || p.kind==='site' && indoor.test(p.name)};
 })(...(typeof module==='undefined'?[Meet,Itinerary,Timeline,Travel,Homebound]:
   [require('./meet.js'),require('./itinerary.js'),require('./timeline.js'),require('./travel.js'),require('./homebound.js')]));
 if(typeof module!=='undefined') module.exports=Course;
