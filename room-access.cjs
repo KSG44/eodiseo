@@ -41,4 +41,15 @@ function replyCookie(access,id,data,now) {
   if(access.save && data.state?.me) return seatCookie(access,id,Math.floor((data.expires-now)/1000));
 }
 
-module.exports={accessFor,selectSeat,replyCookie};
+function unchanged(input,room,access) {
+  const known=input.known;
+  return input.op==='view' && !access.save && known?.revision===room.revision &&
+    known.remembered===access.restored && room.people.has(access.user) &&
+    known.seat===[...room.people.keys()].indexOf(access.user);
+}
+
+function tooLarge(input,size){
+  return size>8192 && !(input?.op==='prep' && ['import','batch'].includes(input.change?.type));
+}
+
+module.exports={accessFor,selectSeat,replyCookie,unchanged,tooLarge};

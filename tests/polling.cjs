@@ -49,8 +49,10 @@ const {createServer,catalogForRooms}=require('../server.cjs');
       assert.equal(views,before,'early poll before '+ms+'ms');
       const response=page.waitForResponse(origin+'/api/room');
       await page.clock.fastForward(1);
-      await (await response).finished();
+      const result=await response;
+      await result.finished();
       await page.waitForTimeout(50);
+      return result.json();
     };
     const visibility=hidden=>page.evaluate(hidden=>{
       Object.defineProperty(document,'hidden',{value:hidden,configurable:true});
@@ -114,6 +116,32 @@ const {createServer,catalogForRooms}=require('../server.cjs');
     await page.waitForFunction(()=>document.querySelector('#groupStatus').textContent==='limited');
     await tick(60000);
     assert.equal(await page.textContent('#groupStatus'),'');
+    const pack=async change=>{
+      const {state}=await post({user,id,op:'view'});
+      await post({user,id,op:'prep',revision:state.revision,change});
+    };
+    await pack({type:'add',item:{title:'물통',quantity:1,unit:'개'}});
+    await pack({type:'claim',id:1});
+    await page.getByRole('button',{name:'새로고침'}).click();
+    await page.waitForSelector('#openPrep:has-text("0/1")');
+    await page.click('#openPrep');
+    assert.deepEqual(await tick(8000),{unchanged:true});
+    await pack({type:'status',id:1,status:'ready'});
+    const updated=await tick(16000);
+    assert.equal(updated.state.prep.items[0].status,'ready');
+    await page.waitForSelector('.prep-row[data-status=ready]');
+    for(const seconds of [8,16,32,60,60,60,120,180]) {
+      assert.deepEqual(await tick(seconds*1000),{unchanged:true});
+    }
+    await page.click('[data-id="1"] .prep-more');
+    await page.click('[data-action=expense]');
+    const beforeExpense=views;
+    await page.clock.fastForward(240000);
+    assert.equal(views,beforeExpense);
+    const resumed=page.waitForResponse(origin+'/api/room');
+    await page.click('#openPrep');
+    await (await resumed).finished();
+    await page.click('#openAgenda');
     const count=views;
     await page.evaluate(()=>document.querySelector('#group').close());
     await page.clock.fastForward(120000);

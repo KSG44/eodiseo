@@ -43,14 +43,14 @@ const Settlement=(()=>{
     return ledger;
   }
 
-  function render(model) {
+  function render(model,purchase,embedded=false) {
     const ledger=model.ledger??=create(Array.from({length:model.count},(_,i)=>letter(i)));
     const {names,items,active}=ledger;
     const present=i=>!active || active.has(i);
     const optionName=(name,i)=>present(i)?name:name+' · 나감';
     const {button,input,field,pair,hint}=UI;
-    const box=element('details','settlement');
-    const heading=element('summary','','모임 비용 정산');
+    const box=element(embedded?'section':'details','settlement');
+    const heading=element(embedded?'h3':'summary','','모임 비용 정산');
     const roster=element('details','bill-roster');
     const fields=element('div','bill-names');
     const message=element('p','hint');
@@ -58,7 +58,7 @@ const Settlement=(()=>{
     const list=element('div','bills');
     const outcome=element('div','bill-result');
     const form=element('form','bill-form');
-    const label=input('billLabel','text','',24);
+    const label=input('billLabel','text','',60);
     label.placeholder='식사, 카페 등';
     const amount=input('billAmount','text','',14);
     amount.inputMode='numeric';
@@ -100,12 +100,13 @@ const Settlement=(()=>{
     const nameError=hint('');
     nameError.setAttribute('role','status');
     roster.append(element('summary','','정산에 쓸 이름 바꾸기'),fields,applyNames,nameError);
-    let editing=null;
+    let editing=null,source;
     const save=element('button','primary wide','내역 추가');
     save.id='billSave';
     const cancel=button('수정 취소',()=>reset(),'text-action');
     function reset() {
       editing=null;
+      source=undefined;
       save.textContent='내역 추가';
       cancel.hidden=true;
       label.value=amount.value='';
@@ -115,6 +116,7 @@ const Settlement=(()=>{
     }
     function edit(item) {
       editing=item;
+      source=item.prepId;
       label.value=item.label;
       amount.value=String(item.amount);
       payer.value=String(item.payer);
@@ -140,6 +142,7 @@ const Settlement=(()=>{
         return;
       }
       const item={label:label.value.trim()||'공동 지출',amount:sum,payer:Number(payer.value),people};
+      if(source!==undefined) item.prepId=source;
       if(editing) items[items.indexOf(editing)]=item;
       else items.push(item);
       reset();
@@ -195,6 +198,19 @@ const Settlement=(()=>{
     draw();
     box.append(heading,hint('이 탭에서만 계산해요. 새로고침하기 전에 결과를 복사해 두세요.'),roster,form,list,outcome,
       hint('나누고 남은 1원씩은 선택한 사람 순서대로 부담해요. 결제한 사람도 나눌 대상에서 뺄 수 있어요.'));
+    if(purchase) {
+      const previous=items.find(row=>row.prepId===purchase.id);
+      if(previous){
+        edit(previous);
+        message.textContent='이미 추가한 준비물이에요. 저장된 내역을 수정할 수 있어요.';
+      }else{
+        source=purchase.id;
+        label.value=purchase.title;
+        payer.value=String(ledger.members.indexOf(purchase.payer));
+        save.textContent='내역 추가';
+      }
+    }
+    if(embedded) for(const control of box.querySelectorAll('[id]')) control.id='prep-'+control.id;
     return box;
   }
   return {create,forMembers,split,render};

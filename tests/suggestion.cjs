@@ -34,6 +34,7 @@ async function check(browser,root,live){
   const host=await open(root);
   await host.click('#groupButton');
   await host.fill('#memberName','별');
+  await host.click('#profileOptions > summary');
   await host.selectOption('#groupRegion','서울');
   await pick(host,'.place-input input','서울역');
   await pick(host,'#memberSuggestion','시청역');
@@ -60,6 +61,7 @@ async function check(browser,root,live){
   };
   await guest.fill('#memberName','달');
   await pick(guest,'.place-input input','잠실역');
+  await guest.click('#profileOptions > summary');
   await guest.fill('#memberSuggestion','서울역');
   await guest.click('#submitMember');
   assert.match(await guest.textContent('#groupStatus'),/검색 결과/);

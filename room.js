@@ -1,6 +1,7 @@
 'use strict';
 
 const Rooms = (() => {
+  const prep=typeof module==='undefined'?Prep:require('./prep.js');
   const modes = ['KTX','SRT','일반열차','버스','항공'];
   function check(condition, message='모임 정보 형식을 확인해 주세요.') {
     if (!condition) throw Error(message);
@@ -169,6 +170,7 @@ const Rooms = (() => {
     return {today:now>=start && now<start+86400000,remaining:start+at*60000-now};
   }
   function act(room,user,cmd,catalog,now=Date.now()) {
+    if(cmd.op==='prep') return prep.act(room,user,cmd);
     if(cmd.op==='journey') {
       const mine=room.people.get(user);
       check(mine && room.phase==='done' && koreaDay(room.settings.date,room.final.at,now).today,
@@ -185,21 +187,25 @@ const Rooms = (() => {
       room.revision++;
       return;
     }
-    if(room.settings.kind==='today' && (cmd.op==='join' || cmd.op==='leave')) {
-      const mine=room.people.get(user);
-      if(cmd.op==='leave') {
-        check(user!==room.host && mine);
-        room.people.delete(user);
-      } else {
-        check(koreaDay(room.settings.date,room.final.at,now).today,'약속 당일에만 참여할 수 있어요.');
-        const name=text(cmd.member?.name,12);
-        if(mine?.name===name) return;
-        check(!mine,'이미 참여 중이에요.');
-        check(room.people.size<8,'이미 8명이 모였어요.');
-        for(const p of room.people.values()) check(p.name!==name,'다른 닉네임으로 참여해 주세요.');
-        room.people.set(user,{name});
-      }
+    if(cmd.op==='leave' && room.phase==='done' && (room.settings.kind==='today' || room.prep?.items.length)) {
+      check(user!==room.host && room.people.has(user));
+      room.people.delete(user);
+      room.votes.delete(user);
       room.revision++;
+      prep.membersChanged(room,user);
+      return;
+    }
+    if(room.settings.kind==='today' && cmd.op==='join') {
+      const mine=room.people.get(user);
+      check(koreaDay(room.settings.date,room.final.at,now).today,'약속 당일에만 참여할 수 있어요.');
+      const name=text(cmd.member?.name,12);
+      if(mine?.name===name) return;
+      check(!mine,'이미 참여 중이에요.');
+      check(room.people.size<8,'이미 8명이 모였어요.');
+      for(const p of room.people.values()) check(p.name!==name,'다른 닉네임으로 참여해 주세요.');
+      room.people.set(user,{name});
+      room.revision++;
+      prep.membersChanged(room,user);
       return;
     }
     check(room.phase!=='done','이미 확정한 모임이에요.');
@@ -293,6 +299,7 @@ const Rooms = (() => {
     });
     return {...room.settings,phase:room.phase,revision:room.revision,round:room.round,
       host,me,members,
+      ...(me && room.phase==='done'?{prep:prep.view(room,user)}:{}),
       choices:room.choices,counts:room.choices.map(c=>[...room.votes.values()].filter(id=>id===c.place).length),
       mine:room.votes.get(user)??null,final:room.final};
   }

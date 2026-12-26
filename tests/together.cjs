@@ -48,12 +48,19 @@ async function profile(page,nick,origin,at,arrival){
     assert.equal(await box.locator('input').inputValue(),name);
   };
   await search(boxes.first(),origin);
+  assert.equal(await page.locator('.profile-progress progress').evaluate(el=>el.value===el.max),true);
+  if(!await page.locator('#profileOptions').evaluate(el=>el.open)) await page.click('#profileOptions > summary');
   if(arrival){
     await page.selectOption('#memberMode','KTX');
     await search(boxes.last(),arrival);
   }
   await page.fill('#memberReady',at);
   await page.fill('#memberUntil','15:00');
+  assert.ok(await page.locator('#submitMember').evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    const box=el.closest('dialog').getBoundingClientRect();
+    return r.height>=44 && r.top>=box.top && r.bottom<=box.bottom;
+  }));
   await shot(page,'join-'+(arrival?'host':'guest'));
   await page.click('#submitMember');
 }
@@ -63,8 +70,11 @@ async function together(browser,url,live){
   await host.click('#pick');
   await host.click('#groupButton');
   assert.equal(await host.isVisible('#pickBar'),false);
+  assert.equal(await host.locator('#profileOptions').evaluate(el=>el.open),false);
+  assert.equal(await host.locator('.profile-progress progress').evaluate(el=>el.value),2);
   await host.fill('#groupName','우리 서울 나들이');
   await host.fill('#groupDate','2027-01-04');
+  await host.click('#profileOptions > summary');
   await host.selectOption('#groupRegion','서울');
   await profile(host,'하늘','부산역','12:50','서울역');
   const invite=await code(host);

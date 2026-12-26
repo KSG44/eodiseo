@@ -22,14 +22,20 @@ export default {
     if(limited) return limited;
     let input;
     try {
-      const bytes=new Uint8Array(8192);
+      let bytes=new Uint8Array(8192);
       let size=0;
       for await (const chunk of request.body) {
-        if (size+chunk.length>bytes.length) return fail(413,'요청이 너무 커요.');
+        if (size+chunk.length>32768) return fail(413,'요청이 너무 커요.');
+        if(size+chunk.length>bytes.length){
+          const expanded=new Uint8Array(32768);
+          expanded.set(bytes);
+          bytes=expanded;
+        }
         bytes.set(chunk,size);
         size+=chunk.length;
       }
       input=JSON.parse(new TextDecoder().decode(bytes.subarray(0,size)));
+      if(Access.tooLarge(input,size)) return fail(413,'요청이 너무 커요.');
     } catch {
       return fail(400,'모임 정보를 읽지 못했어요.');
     }
@@ -105,6 +111,7 @@ export class RoomStore extends DurableObject {
     room.people=new Map(room.people);
     access=Access.selectSeat(access,input.user,room.people);
     const {user}=access;
+    if(Access.unchanged(input,room,access)) return reply({unchanged:true});
     if(op==='forget') return respond(id,{forgotten:true});
     if (op==='close') {
       if (user!==room.host) return fail(403,'방장만 종료할 수 있어요.');
@@ -117,7 +124,7 @@ export class RoomStore extends DurableObject {
       try {
         Rooms.act(room,user,input,catalog,now);
       } catch (e) {
-        return fail(400,e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message);
+        return fail(e.status===409 || e.status===403 ? e.status : 400,e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message);
       }
       if (revision!==room.revision) this.sql.exec('UPDATE rooms SET data=? WHERE id=?',encode(room),id);
     }

@@ -68,6 +68,7 @@ const Together = (() => {
   }
   dialog.addEventListener('close',()=>{
     if(dialog.open) return;
+    resetTabs();
     removeChallenge();
     clearTimeout(dayTimer);
     clearTimeout(refreshTimer);
@@ -76,6 +77,8 @@ const Together = (() => {
     clearTimeout(dayTimer);
     clearTimeout(refreshTimer);
     removeChallenge();
+    if(next!=='lobby') resetTabs();
+    dialog.dataset.screen=next;
     screen=next;
     hostTitle.textContent=title;
     body.replaceChildren();
@@ -139,7 +142,7 @@ const Together = (() => {
 
   function openCode() {
     display('code','모임 코드로 참여');
-    body.append(hint('같은 탭에서 초대 코드와 투표 코드를 차례로 열어 주세요.'),
+    body.append(hint('같은 탭에서 초대 코드와 투표 코드를 차례로 열어 주세요. 공용 준비물은 링크 모임에서만 쓸 수 있어요.'),
       incoming('코드 열기',packet=>{
         check(packet.kind==='invite' && ['collect','vote'].includes(packet.phase),'방장이 보낸 초대 또는 투표 코드를 입력하세요.');
         const settings=Rooms.config(packet,catalog);
@@ -384,7 +387,13 @@ const Together = (() => {
     } else {
       body.append(hint((state.dates?'날짜 후보 '+state.dates.length+'개':state.date)+' · '+(state.region||'지역 제한 없음')+' · '+(mine?'내 정보 수정':'모임 참여')));
     }
-    const form=element('form','group-form');
+    const form=element('form','group-form profile-form');
+    const extra=element('details','profile-extra');
+    extra.id='profileOptions';
+    extra.open=!!(mine||state?.dates||preset?.region);
+    const summary=element('summary');
+    summary.append(element('strong','','선택 설정'),element('span','',creating?'지역 · 날짜 후보 · 교통편 · 시간 · 장소 제안':'교통편 · 시간 · 장소 제안'));
+    extra.append(summary);
     const title=input('groupName','text',preset?.name||'우리 모임');
     const date=input('groupDate','date',preset?TimeUI.today():TimeUI.date.value);
     const holiday=input('groupHoliday','checkbox');
@@ -398,7 +407,8 @@ const Together = (() => {
       const checkHoliday=element('label','check-label');
       holiday.checked=TimeUI.date.holiday;
       checkHoliday.append(holiday,'공휴일 시간표 사용');
-      form.append(field('모임 이름',title),pair(field('약속 날짜',date),field('만날 지역',area)),checkHoliday);
+      form.append(field('모임 이름',title));
+      extra.append(field('만날 지역',area),checkHoliday);
     }
     const nick=input('memberName','text',mine?.name||'',12);
     nick.placeholder='닉네임';
@@ -441,22 +451,49 @@ const Together = (() => {
     }
     const common=tickets(mine);
     const availability=DateOptions.editor({date,holiday,common,tickets,state,mine});
-    if(creating) form.append(availability.options);
-    form.append(pair(field('내 이름',nick),field('기본 교통편',common.mode)),origin.wrap,common.arrivalWrap,
-      common.home,availability.times,suggestion.wrap,
-      hint('가능 시간은 선택 사항이에요. 출발지, 시간, 교통편과 제안은 본인과 방장만 볼 수 있어요. 투표에 올린 장소는 모두에게 보여요.'));
+    const nameField=field('내 이름',nick);
+    form.append(creating?pair(field('약속 날짜',date),nameField):nameField,origin.wrap);
+    for(const control of [nick,origin.wrap.querySelector('input'),...(creating?[title,date]:[])]) {
+      control.setAttribute('aria-required','true');
+    }
+    const progress=element('div','profile-progress');
+    const bar=element('progress');
+    const count=element('span');
+    bar.setAttribute('aria-label','필수 정보 입력');
+    progress.append(count,bar);
+    form.prepend(progress);
+    function completion(){
+      const required=[nick.value.trim(),origin.place()];
+      if(creating) required.push(title.value.trim(),date.value);
+      bar.max=required.length;
+      bar.value=required.filter(Boolean).length;
+      count.textContent='필수 정보 '+bar.value+' / '+bar.max;
+    }
+    form.addEventListener('input',completion);
+    form.addEventListener('change',completion,true);
+    completion();
+    if(creating) extra.append(availability.options);
+    extra.append(field('기본 교통편',common.mode),common.arrivalWrap,common.home,availability.times,suggestion.wrap);
+    form.append(extra,hint('출발지와 교통편, 시간, 장소 제안은 나와 방장만 볼 수 있어요. 투표에 올린 장소는 모두에게 보여요.'));
     const useCode=input('useCode','checkbox');
     useCode.checked=!live || creating && !navigator.onLine;
     if(creating) {
       if(live) {
         const method=element('label','check-label');
         method.append(useCode,'링크 대신 모임 코드로 진행');
-        form.append(method);
+        extra.append(method);
       }
-      form.append(hint(live ? (loopback?'이 주소는 같은 컴퓨터에서만 열려요. 다른 기기와는 모임 코드를 이용하세요.':'링크는 같은 서버에 접속할 수 있는 친구에게만 보내세요. 모임은 최대 24시간 동안 유지돼요.') :
-        '파일 모드에서는 초대와 투표 코드를 주고받아요. 모임이 끝날 때까지 이 탭을 열어 두세요.'));
+      extra.append(hint(live ? (loopback?'이 주소는 같은 컴퓨터에서만 열려요. 다른 기기와는 모임 코드를 이용하세요.':'링크는 같은 서버에 접속할 수 있는 친구에게만 보내세요. 모임은 최대 24시간 동안 유지돼요.') :
+        '파일 모드에서는 초대와 투표 코드를 주고받아요. 모임이 끝날 때까지 이 탭을 열어 두세요. 공용 준비물은 링크 모임에서만 쓸 수 있어요.'));
     } else if(state.phase==='vote') form.append(hint('정보를 변경하면 이번 투표를 종료하고 다시 모집해요.'));
     const remember=rememberOption(form,useCode);
+    if(creating && live) {
+      const methodInfo=element('span','profile-method');
+      const describe=()=>{methodInfo.textContent=useCode.checked?'코드로 초대':'링크로 초대 · 24시간';};
+      useCode.addEventListener('change',describe);
+      describe();
+      progress.append(methodInfo);
+    }
     const submit=element('button','primary wide',creating?'모임 만들기':mine?'내 정보 저장':'참여하기');
     submit.id='submitMember';
     form.append(submit);
@@ -464,11 +501,17 @@ const Together = (() => {
       e.preventDefault();
       run(async()=>{
         check(origin.place(),'검색 결과에서 내 출발지를 골라주세요.');
-        const settings=state || Rooms.config({title:title.value,date:date.value,region:area.value||null,
-          holiday:holiday.checked,dates:availability.dates()},catalog);
-        check(!query.value.trim() || suggestion.place(),'제안할 장소를 검색 결과에서 고르거나 입력란을 비워 주세요.');
-        const member=Rooms.member({name:nick.value,place:origin.place().id,suggestion:suggestion.place()?.id,
-          ...common.read(),...availability.read()},catalog,settings.dates,settings.region);
+        let settings,member;
+        try {
+          settings=state || Rooms.config({title:title.value,date:date.value,region:area.value||null,
+            holiday:holiday.checked,dates:availability.dates()},catalog);
+          check(!query.value.trim() || suggestion.place(),'제안할 장소를 검색 결과에서 고르거나 입력란을 비워 주세요.');
+          member=Rooms.member({name:nick.value,place:origin.place().id,suggestion:suggestion.place()?.id,
+            ...common.read(),...availability.read()},catalog,settings.dates,settings.region);
+        } catch(error) {
+          if(nick.value.trim() && (!creating || title.value.trim() && date.value)) extra.open=true;
+          throw error;
+        }
         if(creating){
           const user=nonce();
           if(useCode.checked){
@@ -485,28 +528,39 @@ const Together = (() => {
     body.append(form);
     const sitekey=document.documentElement.dataset.turnstileSitekey;
     if(creating && live && sitekey) challenge=protectCreation(sitekey,useCode,submit);
-    if(!creating) body.append(button('돌아가기',()=>session.type==='guest'?openCode():lobby(),'text-action'));
+    const footer=element('div','profile-submit');
+    if(!creating) footer.append(button('돌아가기',()=>session.type==='guest'?openCode():lobby(),'text-action'));
+    footer.append(submit);
+    form.append(footer);
+    form.addEventListener('invalid',event=>{if(extra.contains(event.target)) extra.open=true;},true);
   }
 
   function setState(data) {
     if(session.type==='live') session.remembered=data.remembered;
     if(session.state.revision!==data.state.revision) session.delay=firstRefresh;
-    if(session.state.me?.name!==data.state.me?.name) delete session.ownTrip;
+    if(session.state.me?.name!==data.state.me?.name){
+      delete session.ownTrip;
+      delete session.confirmedTrips;
+      delete session.adjustments;
+      resetTabs();
+    }
     session.state=data.state;
     if(snapshot && (data.state.phase!=='collect'||data.state.revision!==draftRevision)) restoreEditor();
   }
 
   async function act(cmd,confirmedTrips) {
     if(session.type==='live'){
-      const data=await request({id:session.id,user:session.user,...cmd});
-      session.syncedAt=Date.now();
+      const current=session;
+      const data=await request({id:current.id,user:current.user,...cmd});
+      if(current!==session || data.state.revision<current.state.revision) return;
+      current.syncedAt=Date.now();
       setState(data);
     } else {
       Rooms.act(session.room,session.user,cmd,catalog);
       setState({state:Rooms.view(session.room,session.user)});
     }
     if(cmd.op==='confirm') {
-      session.confirmedTrips=confirmedTrips;
+      session.confirmedTrips=new Map(session.state.members.map((m,i)=>[m.name,confirmedTrips[i]]));
       session.ownTrip=confirmedTrips[0];
     }
     lobby();
@@ -573,6 +627,11 @@ const Together = (() => {
       delay.hidden=true;
       for (const [step,text] of Object.entries(journeyLabels)) {
         const action=button(text,()=>{
+          const prep=session.state.prep;
+          if(step==='moving' && step!==mine?.step && mine?.step!=='arrived' && prep &&
+            (prep.items.some(i=>i.assignee===prep.me && i.status!=='ready') || PrepLocal.hasPending())){
+            return openPrep(true);
+          }
           if(step!=='late') return update(step);
           delay.hidden=!delay.hidden;
           action.setAttribute('aria-expanded',String(!delay.hidden));
@@ -606,7 +665,7 @@ const Together = (() => {
     const delay=Math.max(...s.members.map(p=>p.journey?.step==='late'?p.journey.minutes:0));
     if(!delay) return;
     const people=s.kind==='today' ? [{returnTrip:m.ownTrip}] : groupRows(s).map((row,i)=>({
-      returnTrip:i===0?m.ownTrip:session.confirmedTrips?.[i]??row.returnTrip
+      returnTrip:i===0?m.ownTrip:session.confirmedTrips ? session.confirmedTrips.get(row.nick) : row.returnTrip
     }));
     const count=people.filter(p=>p.returnTrip).length;
     const box=element('section','delay-forecast');
@@ -619,11 +678,220 @@ const Together = (() => {
     body.append(box);
   }
 
+  const tabs=$('#meetingTabs');
+  const tabButtons=[...tabs.children];
+  const roster=$('#meetingMembers');
+  const prepDialog=$('#prepDialog'),prepRoot=prepDialog.querySelector('.prep-panel');
+  const packingBill=$('#packingBill'),billBody=$('#packingBillBody');
+  let noticeTimer,billRoster;
+  function prepNotice(message,transient=false){
+    const notice=$('#prepNotice');
+    clearTimeout(noticeTimer);
+    notice.classList.toggle('transient',transient);
+    notice.textContent=message;
+    if(transient) noticeTimer=setTimeout(()=>{notice.textContent='';},2200);
+  }
+  let prepPanel,prepTimer,saving,checking=false;
+  const inPrep=()=>dialog.open && !prepDialog.hidden;
+
+  function chooseTab(id){
+    const resumeReads=!packingBill.hidden && id!=='openBills';
+    for(const tab of tabButtons){
+      const selected=tab.id===id;
+      tab.tabIndex=selected?0:-1;
+      tab.setAttribute('aria-selected',String(selected));
+      document.getElementById(tab.getAttribute('aria-controls')).hidden=!selected;
+    }
+    dialog.dataset.pane=id;
+    if(id==='openBills') clearTimeout(refreshTimer);
+    if(resumeReads) resume();
+  }
+
+  function resetTabs(){
+    tabs.hidden=true;
+    delete dialog.dataset.pane;
+    body.hidden=false;
+    body.removeAttribute('role');
+    body.removeAttribute('aria-labelledby');
+    roster.hidden=prepDialog.hidden=packingBill.hidden=true;
+    roster.replaceChildren();
+    prepPanel=null;
+    prepRoot.replaceChildren();
+    billBody.replaceChildren();
+    billRoster=null;
+    clearTimeout(noticeTimer);
+    clearTimeout(prepTimer);
+  }
+
+  function configureTabs(s){
+    if(s.phase!=='done' || !s.me){
+      resetTabs();
+      return;
+    }
+    $('#openPrep').hidden=session.type!=='live' || !s.prep;
+    body.setAttribute('role','tabpanel');
+    body.setAttribute('aria-labelledby','openAgenda');
+    if(tabs.hidden){
+      tabs.hidden=false;
+      chooseTab('openAgenda');
+      const current=session;
+      if(current.type==='live') prepTimer=setTimeout(()=>{
+        if(session===current && dialog.open) report(Object.assign(Error('모임 링크가 만료됐어요.'),{status:404,id:current.id}));
+      },Math.max(0,current.expires-Date.now()));
+    }
+  }
+
+  $('#openAgenda').onclick=()=>chooseTab('openAgenda');
+  $('#openMembers').onclick=()=>chooseTab('openMembers');
+  $('#openBills').onclick=()=>expense();
+  $('#openPrep').onclick=()=>openPrep();
+  tabs.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+    e.preventDefault();
+    const visible=tabButtons.filter(t=>!t.hidden);
+    const index=visible.indexOf(document.activeElement);
+    const next=e.key==='Home'?0:e.key==='End'?visible.length-1:
+      (index+visible.length+(e.key==='ArrowRight'?1:-1))%visible.length;
+    visible[next].focus();
+    visible[next].click();
+  };
+
+  function expense(item){
+    const s=session.state;
+    const members=s.members.map(m=>m.name);
+    if(!item && billRoster?.length===members.length && members.every((name,i)=>billRoster[i]===name)){
+      chooseTab('openBills');
+      return;
+    }
+    billRoster=members;
+    const payer=s.members[item?.assignee]?.name??s.me.name;
+    session.ledger=Settlement.forMembers(session.ledger,s.members);
+    const purchase=item?{id:item.id,title:item.title,payer}:null;
+    const form=Settlement.render({ledger:session.ledger,title:s.title},purchase,true);
+    billBody.replaceChildren(form);
+    chooseTab('openBills');
+    packingBill.scrollTop=0;
+    if(item) $('#prep-billAmount').focus();
+  }
+
+  function prepButtons(){
+    const s=session.state;
+    const items=s.prep.items;
+    const done=items.filter(i=>i.status==='ready').length;
+    const offers=items.filter(i=>i.offer===s.prep.me).length;
+    $('#prepCount').textContent=offers?'요청 '+offers:items.length?done+'/'+items.length:'';
+    $('#prepCount').classList.toggle('incoming',!!offers);
+  }
+  function onlyPrepChanged(data) {
+    if(tabs.hidden || !session.state.prep || !data.state.prep || session.remembered!==data.remembered) return false;
+    const rest=({revision,prep,...state})=>JSON.stringify(state);
+    return rest(session.state)===rest(data.state);
+  }
+  function updatePrep(data){
+    setState(data);
+    prepButtons();
+    renderPrep();
+    session.activeAt=Date.now();
+    session.delay=inPrep()?8000:maxDelay.done;
+  }
+  function renderPrep(){
+    if(!inPrep()) return;
+    const s=session?.state;
+    if(!s?.prep || !s.me || session.type!=='live') return resetTabs();
+    $('#checkPrep').hidden=checking || !s.prep.items.length && !PrepLocal.hasPending();
+    const online=navigator.onLine!==false;
+    $('#prepRefresh').disabled=!online || !!saving || !!pendingView;
+    prepPanel.update({...s.prep,names:s.members.map(m=>m.name),host:s.host,
+      revision:s.revision,expires:session.expires,online:online && !session.needsView,busy:!!saving || !!pendingView});
+  }
+  function openPrep(checklist=false){
+    const current=session;
+    const s=current.state;
+    const move=Rooms.koreaDay(s.date,s.final.at).today && !['moving','arrived'].includes(s.me.journey?.step)
+      ? ()=>{chooseTab('openAgenda');run(()=>act({op:'journey',step:'moving'}));}
+      : null;
+    chooseTab('openPrep');
+    if(checklist || checking) $('#openPrep').focus({preventScroll:true});
+    if(!prepPanel || checking!==checklist){
+      checking=checklist;
+      $('#prepHeading').textContent=checklist?'출발 전 점검':'모임 준비';
+      prepRoot.classList.remove('prep-board');
+      prepRoot.replaceChildren();
+      prepNotice(navigator.onLine===false?'오프라인이에요. 공용 목록을 변경할 수 없어요.':
+        session.needsView?'최신 목록을 확인한 뒤 다시 시도하세요.':'');
+      prepPanel=checklist ? PrepCheck.create(prepRoot,{
+        send:sendPrep,notice:prepNotice,showAll:()=>openPrep(),move
+      }) : PrepPanel.create(prepRoot,{
+        expense,
+        send:sendPrep,notice:prepNotice,
+        personal:root=>PrepLocal.personal(root,prepNotice,pending=>{
+          $('#checkPrep').hidden=!current.state.prep.items.length && !pending;
+        }),
+        archive:(root,items,revision)=>PrepLocal.archive(root,items,revision,sendPrep,prepNotice)
+      });
+      prepRoot.scrollTop=0;
+    }
+    renderPrep();
+    if(current.needsView && navigator.onLine!==false) void poll(true);
+    else if(s.prep.items.some(i=>i.status!=='ready') && !pendingView && current.delay>8000){
+      current.delay=8000;
+      scheduleRefresh();
+    }
+  }
+  $('#checkPrep').onclick=()=>openPrep(true);
+  $('#prepRefresh').onclick=()=>poll(true);
+  async function sendPrep(change,revision){
+    if(!inPrep() || saving || pendingView || session.needsView || navigator.onLine===false) return false;
+    if(Date.now()<retryAt){prepNotice('요청이 많아요. 잠시 후 다시 시도하세요.');return false;}
+    const current=session;
+    saving=current;
+    prepNotice('저장 중…',true);
+    renderPrep();
+    clearTimeout(refreshTimer);
+    try{
+      const data=await request({id:current.id,user:current.user,op:'prep',change,revision,seat:current.state.prep.me});
+      if(session!==current || data.state.revision<current.state.revision) return false;
+      current.syncedAt=Date.now();
+      current.needsView=false;
+      if(dialog.open && screen==='lobby' && onlyPrepChanged(data)) updatePrep(data);
+      else{
+        setState(data);
+        if(dialog.open && screen==='lobby') lobby();
+      }
+      prepNotice('공용 목록에 반영했어요.',true);
+      return true;
+    }catch(error){
+      if(session!==current) return false;
+      if(error.status===404) report(error);
+      else if(error.status===409 || error.status===403){
+        current.needsView=true;
+        current.conflict=error.message;
+        prepNotice(error.message);
+      }else if(error.status===429){
+        retryAt=Date.now()+60000;
+        prepNotice('요청이 많아요. 1분 후 다시 시도하세요.');
+      }else if(error.status===400) prepNotice(error.message);
+      else {
+        current.needsView=true;
+        prepNotice('저장 결과를 확인하지 못했어요. 새로고침으로 확인하세요.');
+      }
+      return false;
+    }finally{
+      saving=null;
+      renderPrep();
+      if(session===current){
+        if(current.needsView && navigator.onLine!==false && visibleLobby()) await poll(true);
+        else scheduleRefresh();
+      }
+    }
+  }
+
   function lobby() {
     const s=session.state;
     const dayRoom=s.kind==='today';
     if(dayRoom && !s.me && s.date===TimeUI.today() && s.members.length<8) return today();
     display('lobby',s.title);
+    configureTabs(s);
     const count=s.members.length;
     const stage=dayRoom?'오늘 모임':{collect:'참여자 모집 중',vote:'장소 투표 중',done:'약속 확정'}[s.phase];
     const head=element('div','room-head');
@@ -649,6 +917,9 @@ const Together = (() => {
         body.append(element('p','archive-expiry','이 링크는 '+expires.slice(0,10)+' '+expires.slice(11,16)+'(한국 시간)에 만료돼요. 미리 저장해 두면 약속 당일 새 모임을 열 수 있어요.'));
       }
       if(!dayRoom) body.append(Library.cardTools(m,true));
+      if(session.type==='live' && s.me && s.prep){
+        prepButtons();
+      }else if(session.type!=='live') body.append(hint('코드 모임은 담당자를 실시간으로 확인할 수 없어 공용 준비물을 지원하지 않아요.'));
       sharing=arrivalPanel(s);
       body.append(Rendezvous.render(p,s.final.point));
       if(sharing && s.host) delayPreview(s,m);
@@ -706,7 +977,7 @@ const Together = (() => {
       if(sharing){
         const state=member.journey;
         const caption=state?.step==='late'?state.minutes+'분 늦음':journeyLabels[state?.step]||'미입력';
-        const chip=element('span','journey-badge',caption);
+        const chip=element('span','member-step',caption);
         chip.dataset.step=state?.step||'';
         line.lastChild.append(chip);
       }
@@ -730,7 +1001,23 @@ const Together = (() => {
       }
       list.append(line);
     });
-    body.append(list);
+    if(tabs.hidden) body.append(list);
+    else {
+      const caption=element('h3','','함께하는 사람 '+count+'명');
+      roster.replaceChildren(caption,list);
+      if(!dayRoom) roster.append(hint('각자 입력한 출발지와 교통편은 본인과 방장만 볼 수 있어요.'));
+      if(sharing) {
+        const arrivals=element('div','arrival-roll');
+        for(const member of s.members){
+          const state=member.journey;
+          const text=state?.step==='late'?state.minutes+'분 늦음':journeyLabels[state?.step]||'미입력';
+          const tag=element('span','journey-badge',member.name+' · '+text);
+          tag.dataset.step=state?.step||'';
+          arrivals.append(tag);
+        }
+        body.querySelector('.reunion-day').append(arrivals);
+      }
+    }
     if (s.phase==='collect' && s.host) {
       const label=s.dates?'날짜와 장소 비교하기':'함께 갈 후보 고르기';
       const choose=button(count>=2?label:'한 명 더 참여하면 시작할 수 있어요',review,'primary wide');
@@ -756,7 +1043,7 @@ const Together = (() => {
       }),'text-action'));
     } else {
       toolbar.append(button('모임 나가기',()=>confirmAction('이 모임에서 나갈까요?',async()=>{
-        if(s.me && (s.phase!=='done' || dayRoom)) await request({op:'leave',id:session.id,user:session.user});
+        if(s.me && (s.phase!=='done' || dayRoom || session.state.prep?.items.length)) await request({op:'leave',id:session.id,user:session.user});
         else if(session.remembered) await request({op:'forget',id:session.id,user:session.user});
         forget();
       }),'text-action'));
@@ -767,6 +1054,7 @@ const Together = (() => {
     session.idleLimit=sharing ? maxDelay.done : maxDelay[s.phase]*2;
     session.delay=s.phase==='done' && !sharing ? maxDelay.done :
       Math.min(session.delay??firstRefresh,maxDelay[s.phase]);
+    renderPrep();
     scheduleRefresh();
   }
   function confirmAction(label,fn) {
@@ -774,6 +1062,7 @@ const Together = (() => {
     body.append(hint(label),pair(button('취소',lobby,'outline'),button('확인',fn)));
   }
   function forget() {
+    resetTabs();
     restoreEditor();
     if (location.hash.startsWith('#meet=')) history.replaceState(null,'',location.pathname);
     if(session?.type==='live') {
@@ -794,12 +1083,12 @@ const Together = (() => {
   }
 
   function groupRows(state,date=state.date) {
-    return state.members.flatMap((p,i)=>{
+    return state.members.flatMap(p=>{
       const slot=Rooms.onDate(p,date);
       if(!slot) return [];
       return [{...draft(places[p.place]),nick:p.name,ready:slot.ready,until:slot.until,
         returnTrip:slot.returnTrip && {...slot.returnTrip},
-        ...(session.adjustments?.round===state.round ? session.adjustments.list[i] : {}),
+        ...(session.adjustments?.round===state.round ? session.adjustments.list.get(p.name) : {}),
         arrival:slot.mode ? {mode:slot.mode,place:places[slot.arrival]} : null}];
     });
   }
@@ -859,7 +1148,7 @@ const Together = (() => {
     else body.append(hint('투표할 후보를 고르세요. 추천 시각은 바꿀 수 있어요. 개인별 출발지와 시간은 방장에게만 보여요.'));
     const publish=button('',async()=>{
       const choices=options.filter(o=>o.box.checked).map(o=>o.choice);
-      const list=rows.map(({manual,returnTrip})=>({manual,returnTrip}));
+      const list=new Map(rows.map(({nick,manual,returnTrip})=>[nick,{manual,returnTrip}]));
       await act({op:'ballot',revision:draftRevision,date,choices});
       session.adjustments={round:session.state.round,list};
     },'primary wide');
@@ -894,7 +1183,7 @@ const Together = (() => {
 
   function visibleLobby() {
     return session?.type==='live' && dialog.open && screen==='lobby' && !document.hidden &&
-      !$('#keepDialog').open && !$('#returnEditor').open;
+      !$('#keepDialog').open && !$('#returnEditor').open && packingBill.hidden;
   }
   function wake() {
     if(!visibleLobby()) return;
@@ -912,26 +1201,38 @@ const Together = (() => {
     }
   }
   async function poll(force=false) {
-    if(!visibleLobby() || pendingView===session) return;
+    if(!visibleLobby() || saving || pendingView===session) return;
     if(Date.now()<retryAt) {
       if(force) {
         refreshError='요청이 많아요. 잠시 후 자동으로 다시 확인할게요.';
         status.textContent=refreshError;
+        if(inPrep()) prepNotice(refreshError);
       }
       scheduleRefresh();
       return;
     }
     const current=session;
     pendingView=current;
+    renderPrep();
     clearTimeout(refreshTimer);
     try {
-      const data=await request({id:current.id,user:current.user,op:'view'});
-      if(session!==current || !visibleLobby() || (!force && busy) ||
-          data.state.revision<current.state.revision) return;
+      const s=current.state;
+      const known=!force && !current.needsView && s.me ? {
+        revision:s.revision,seat:s.members.findIndex(p=>p.name===s.me.name),remembered:current.remembered
+      }:undefined;
+      const data=await request({id:current.id,user:current.user,op:'view',known});
+      if(session!==current || !visibleLobby() || saving || (!force && busy) ||
+          (data.unchanged ? s!==current.state : data.state.revision<current.state.revision)) return;
       current.syncedAt=Date.now();
+      if(inPrep() && (force || current.needsView)) prepNotice(current.conflict || '최신 목록을 확인했어요.',!current.conflict);
+      current.conflict=null;
+      current.needsView=false;
       if(refreshError && status.textContent===refreshError) status.textContent='';
       refreshError=null;
-      if(force || current.state.revision!==data.state.revision || current.remembered!==data.remembered) {
+      if(!data.unchanged && current.state.revision!==data.state.revision && onlyPrepChanged(data)){
+        updatePrep(data);
+      }else if(!data.unchanged && (force || current.state.me?.name!==data.state.me?.name ||
+        current.state.revision!==data.state.revision || current.remembered!==data.remembered)) {
         const top=dialog.scrollTop;
         const late=body.querySelector('.journey-late:not([hidden]) input');
         const editing=late && document.activeElement===late;
@@ -949,17 +1250,26 @@ const Together = (() => {
         dialog.scrollTop=top;
       } else {
         const idle=Date.now()-current.activeAt>=quietAfter;
-        current.delay=Math.min(current.delay*2,idle?current.idleLimit:maxDelay[current.state.phase]);
+        const items=current.state.prep?.items;
+        const packed=items?.length && items.every(i=>i.status==='ready');
+        const quiet=packed && current.idleLimit>maxDelay.done;
+        const limit=idle && quiet ? 180000 : idle ? current.idleLimit : maxDelay[current.state.phase];
+        current.delay=Math.min(current.delay*2,limit);
       }
     } catch(error) {
       if(error.status===429) retryAt=Date.now()+60000;
-      if(session===current && visibleLobby() && (force || !busy)) {
+      if(session===current && !saving && visibleLobby() && (force || !busy)) {
         current.delay=Math.min(current.delay*2,60000);
         report(error);
         refreshError=status.textContent;
+        if(inPrep()){
+          current.needsView=true;
+          prepNotice(refreshError+' 새로고침으로 다시 확인하세요.');
+        }
       }
     } finally {
       if(pendingView===current) pendingView=null;
+      renderPrep();
       if(session===current) scheduleRefresh();
     }
   }
@@ -1011,8 +1321,16 @@ const Together = (() => {
     for(const event of ['pointerdown','keydown','wheel']) dialog.addEventListener(event,wake,{passive:true});
     for(const modal of [$('#keepDialog'),$('#returnEditor')]) modal.addEventListener('close',resume);
     document.addEventListener('visibilitychange',resume);
-    window.addEventListener('online',resume);
-    window.addEventListener('offline',()=>clearTimeout(refreshTimer));
+    window.addEventListener('online',()=>inPrep()?poll(true):resume());
+    window.addEventListener('offline',()=>{
+      clearTimeout(refreshTimer);
+      if(session?.type==='live') session.needsView=true;
+      if(inPrep()){
+        prepNotice('오프라인이에요. 연결되면 최신 목록을 확인해요.');
+        renderPrep();
+      }
+    });
+
     if(location.hash) run(link);
   }
   return {start,today,controls,searchBox,suggestionPlaces,suggestions,active:()=>!!session,again:preset=>{if(!session) profile({preset});},reviewing:()=>!!snapshot,back:()=>{restoreEditor();lobby();},open:()=>run(open)};

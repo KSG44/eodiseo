@@ -35,6 +35,7 @@ const {createServer}=require('../server.cjs');
     const place=await host.evaluate(()=>groups.station.find(p=>p.name==='서울역').id);
     await host.click('#groupButton');
     await host.fill('#groupName','서울 나들이');
+    await host.click('#profileOptions > summary');
     await host.selectOption('#groupRegion','서울');
     await host.fill('#groupDate','2027-02-03');
     await host.fill('#memberName','하늘');

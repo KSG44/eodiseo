@@ -303,6 +303,7 @@ const Library=(()=>{
     panel.hidden=key==='places';
     panel.replaceChildren();
     if(key==='places') return drawSaved();
+    if(key==='prep') return PrepLocal.library(panel,message=>{status.textContent=message;});
     const data=read();
     if(key==='plans') {
       if(!data.plans.length) panel.append(hint('추천 결과에서 출발지 조합을 저장하거나 약속 카드에서 모임을 저장해 보세요.'));

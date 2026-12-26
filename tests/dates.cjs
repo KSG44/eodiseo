@@ -51,6 +51,7 @@ async function run(browser,root,live){
   const host=await open(root);
   await host.click('#groupButton');
   await host.fill('#groupName','서울 나들이');
+  await host.click('#profileOptions > summary');
   await host.selectOption('#groupRegion','서울');
   await host.fill('#groupDate','2027-01-05');
   await host.click('#addDate');

@@ -7,7 +7,7 @@ const {gunzipSync}=require('node:zlib');
 const {randomBytes}=require('node:crypto');
 const {isIPv4}=require('node:net');
 const {networkInterfaces}=require('node:os');
-const {accessFor,selectSeat,replyCookie}=require('./room-access.cjs');
+const {accessFor,selectSeat,replyCookie,unchanged,tooLarge}=require('./room-access.cjs');
 const Rooms=require('./room.js');
 const Travel=require('./travel.js');
 
@@ -74,10 +74,11 @@ function createServer({now=Date.now,publicOrigin}={}){
         let size=0;
         for await (const chunk of req){
           size+=chunk.length;
-          if(size>8192) return send(413,{error:'요청이 너무 커요.'});
+          if(size>32768) return send(413,{error:'요청이 너무 커요.'});
           chunks.push(chunk);
         }
         input=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if(tooLarge(input,size)) return send(413,{error:'요청이 너무 커요.'});
       } catch {return send(400,{error:'모임 정보를 읽지 못했어요.'});}
       if (!input || !validId(input.user)) return send(400,{error:'참여 정보를 확인해 주세요.'});
       try {
@@ -99,6 +100,7 @@ function createServer({now=Date.now,publicOrigin}={}){
         if(!item || item.expires<=now()) return respond(404,{error:'모임이 만료됐거나 서버가 재시작됐어요.'});
         access=selectSeat(access,input.user,item.room.people);
         const {user}=access;
+        if(unchanged(input,item.room,access)) return send(200,{unchanged:true});
         if(input.op==='close'){
           if(user!==item.room.host) return send(403,{error:'방장만 종료할 수 있어요.'});
           rooms.delete(id);
@@ -109,7 +111,7 @@ function createServer({now=Date.now,publicOrigin}={}){
         const state=Rooms.view(item.room,user);
         return respond(200,{id,state,expires:item.expires,remembered:!!state.me && (access.restored || access.save)});
       } catch(e) {
-        return send(400,{error:e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message});
+        return send(e.status===409 || e.status===403 ? e.status : 400,{error:e instanceof TypeError ? '입력값을 확인해 주세요.' : e.message});
       }
     }
     if(!['GET','HEAD'].includes(req.method)) {res.writeHead(405).end();return;}

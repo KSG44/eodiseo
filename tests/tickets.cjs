@@ -31,6 +31,7 @@ async function check(browser,root,live) {
   await host.click('#groupButton');
   await host.fill('#memberName','별빛');
   await host.fill('#groupDate','2027-02-06');
+  await host.click('#profileOptions > summary');
   await host.selectOption('#groupRegion','서울');
   await host.click('#addDate');
   await host.click('#addDate');

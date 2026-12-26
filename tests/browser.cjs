@@ -243,6 +243,11 @@ async function verify(engine, width, height) {
     assert.equal(await get('#base').evaluate(mapReady), true, '지도와 한강');
     if (width < 760) {
       await page.setViewportSize({width:360, height:640});
+      assert.ok(await page.evaluate(()=>{
+        const buttons=['pick','fit','plus','minus'].map(id=>document.getElementById(id).getBoundingClientRect());
+        return buttons.every((r,i)=>r.width>=44 && r.height>=44 && buttons.slice(i+1).every(b=>
+          r.bottom<=b.top || b.bottom<=r.top || r.right<=b.left || b.right<=r.left));
+      }),'지도 조작 버튼이 겹치지 않고 각 44px 이상이어야 함');
       const visibleWithoutScrolling = async selector => {
         assert.ok(await get(selector).evaluate(el => {
           const box = el.getBoundingClientRect();
